@@ -21,4 +21,7 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" target/release/bobina.exe --title "Bobina ${GITHUB_REF_NAME#v}" --generate-notes
+        run: |
+          # The release is there already if the tag was made together with it on the website.
+          gh release upload "$GITHUB_REF_NAME" target/release/bobina.exe --clobber ||
+          gh release create "$GITHUB_REF_NAME" target/release/bobina.exe --title "Bobina ${GITHUB_REF_NAME#v}" --generate-notes
