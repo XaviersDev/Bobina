@@ -1,0 +1,49 @@
+# Bobina
+
+Screen recorder with instant replay for Windows. NVIDIA, AMD and Intel (beta). A single 2.5 MB file, no installer.
+
+[Download](https://github.com/XaviersDev/Bobina/releases/latest/download/bobina.exe), [website](https://xaviersdev.github.io/Bobina/), [Русский](README.ru.md)
+
+![Overlay](docs/img/en.webp)
+
+- recording and instant replay
+- H.264, HEVC, AV1, up to 4K and 240 fps
+- about 80 MB of video memory at 1080p 60
+- FPS, load, temperature and memory over the game
+- a folder for every game
+- an HDR screen is recorded in ordinary colours
+- the overlay does not take the focus from the game
+- the bitrate is a ceiling: a calm picture takes less
+- a recording goes on when the game changes the resolution
+- computer sound and microphone, together or on separate tracks
+- 11 languages
+- updates itself, the check can be turned off
+- an MP4 opens even if the computer went off in the middle
+
+## Shortcuts
+
+| | |
+| --- | --- |
+| Overlay | Alt Z |
+| Record | Alt F9 |
+| Replay | Alt Shift F10 |
+| Save replay | Alt F10 |
+| Screenshot | Alt F1 |
+| Microphone | Ctrl Alt Num- |
+| Statistics | Alt R |
+
+They are the same as in the NVIDIA overlay. If that is on, Bobina says so and offers to turn it off. NVIDIA App turns it back on.
+
+## Building
+
+Rust and Visual Studio Build Tools, then `build.bat`.
+
+`bobina --check report.txt` records a few seconds with every codec and writes down the result.
+
+The website is built by `python site/build.py`; another address can be given as the first argument.
+
+GitHub builds the releases: `git tag v0.2.0`, `git push --tags`. The program takes its updates from there and checks the SHA-256.
+
+## Origin
+
+Bobina grew out of [FrameVault](https://github.com/MIANHANZALA/FrameVault) (MIT): the work with NVENC, AAC and the base of the MP4 and MKV writers. Inter font, SIL OFL 1.1.
