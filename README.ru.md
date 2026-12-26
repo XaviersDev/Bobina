@@ -1,6 +1,6 @@
 # Bobina
 
-Запись экрана для видеокарт NVIDIA, AMD и Intel (бета). Один файл на 2,5 МБ, без установки.
+Запись экрана и мгновенный повтор для Windows. Написана на Rust, работает на NVIDIA, AMD и Intel (бета). Один файл на 2,5 МБ, без установки.
 
 [Скачать](https://github.com/XaviersDev/Bobina/releases/latest/download/bobina.exe), [сайт](https://xaviersdev.github.io/Bobina/ru/), [English](README.md)
 

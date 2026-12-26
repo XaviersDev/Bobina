@@ -19,9 +19,7 @@ KEYS = dict(re.findall(r'(\w+): "(.+?)"\.into\(\)', (ROOT / "src/settings.rs").r
 TEXTS = {
     "ru": dict(
         title="Bobina - запись экрана и мгновенный повтор для Windows",
-        about="Бесплатная запись экрана и игр для Windows. Мгновенный повтор, оверлей, FPS и температура. Один файл на 2,5 МБ, около 80 МБ видеопамяти.",
-        head="Запись экрана и мгновенный повтор для Windows",
-        lead="Один файл на 2,5 МБ. Без установки, рекламы и аккаунта.",
+        about="Бесплатная запись экрана и игр для Windows. Мгновенный повтор, оверлей, FPS и температура. Написана на Rust, один файл на 2,5 МБ.",
         load="Скачать", code="Исходный код", scene="Оверлей Bobina поверх игры: запись, повтор, снимок, микрофон, FPS и температура", window="Окно Bobina во время записи",
         rows=[("Видео", "H.264, HEVC, AV1, до 4K и 240 кадров"), ("Повтор", "от 30 секунд до 30 минут"), ("Звук", "компьютер и микрофон, вместе или отдельно"),
               ("Видеопамять", "около 80 МБ при 1080p 60"), ("Процессор", "меньше 1 %"), ("Видеокарта", "NVIDIA, AMD, Intel (бета)"),
@@ -33,9 +31,7 @@ TEXTS = {
              ("Почему Windows предупреждает о файле?", "У программы пока нет цифровой подписи. Код открыт, сумма SHA-256 указана на странице выпуска.")]),
     "uk": dict(
         title="Bobina - запис екрана та миттєвий повтор для Windows",
-        about="Безкоштовний запис екрана та ігор для Windows. Миттєвий повтор, оверлей, FPS і температура. Один файл на 2,5 МБ, близько 80 МБ відеопам'яті.",
-        head="Запис екрана та миттєвий повтор для Windows",
-        lead="Один файл на 2,5 МБ. Без встановлення, реклами й акаунта.",
+        about="Безкоштовний запис екрана та ігор для Windows. Миттєвий повтор, оверлей, FPS і температура. Написана на Rust, один файл на 2,5 МБ.",
         load="Завантажити", code="Вихідний код", scene="Оверлей Bobina поверх гри: запис, повтор, знімок, мікрофон, FPS і температура", window="Вікно Bobina під час запису",
         rows=[("Відео", "H.264, HEVC, AV1, до 4K і 240 кадрів"), ("Повтор", "від 30 секунд до 30 хвилин"), ("Звук", "комп'ютер і мікрофон, разом або окремо"),
               ("Відеопам'ять", "близько 80 МБ при 1080p 60"), ("Процесор", "менше 1 %"), ("Відеокарта", "NVIDIA, AMD, Intel (бета)"),
@@ -47,9 +43,7 @@ TEXTS = {
              ("Чому Windows попереджає про файл?", "Програма поки не має цифрового підпису. Код відкритий, сума SHA-256 вказана на сторінці випуску.")]),
     "en": dict(
         title="Bobina - screen recorder with instant replay for Windows",
-        about="Free screen and game recorder for Windows. Instant replay, overlay, FPS and temperature. A single 2.5 MB file that uses about 80 MB of video memory.",
-        head="Screen recorder with instant replay for Windows",
-        lead="A single 2.5 MB file. No installer, no ads, no account.",
+        about="Free screen and game recorder for Windows. Instant replay, overlay, FPS and temperature. Written in Rust, a single 2.5 MB file.",
         load="Download", code="Source code", scene="Bobina overlay on top of a game: recording, replay, screenshot, microphone, FPS and temperature", window="Bobina window while recording",
         rows=[("Video", "H.264, HEVC, AV1, up to 4K and 240 fps"), ("Replay", "from 30 seconds to 30 minutes"), ("Audio", "computer and microphone, together or separate"),
               ("Video memory", "about 80 MB at 1080p 60"), ("Processor", "less than 1%"), ("Graphics card", "NVIDIA, AMD, Intel (beta)"),
@@ -61,9 +55,7 @@ TEXTS = {
              ("Why does Windows warn about the file?", "The program has no digital signature yet. The code is open, and the SHA-256 sum is on the release page.")]),
     "de": dict(
         title="Bobina - Bildschirmaufnahme mit Sofort-Replay für Windows",
-        about="Kostenlose Bildschirm- und Spielaufnahme für Windows. Sofort-Replay, Overlay, FPS und Temperatur. Eine Datei mit 2,5 MB, rund 80 MB Videospeicher.",
-        head="Bildschirmaufnahme mit Sofort-Replay für Windows",
-        lead="Eine einzige Datei mit 2,5 MB. Ohne Installation, Werbung und Konto.",
+        about="Kostenlose Bildschirm- und Spielaufnahme für Windows. Sofort-Replay, Overlay, FPS und Temperatur. In Rust geschrieben, eine Datei mit 2,5 MB.",
         load="Herunterladen", code="Quellcode", scene="Bobina-Overlay über einem Spiel: Aufnahme, Replay, Screenshot, Mikrofon, FPS und Temperatur", window="Bobina-Fenster während der Aufnahme",
         rows=[("Video", "H.264, HEVC, AV1, bis 4K und 240 fps"), ("Replay", "von 30 Sekunden bis 30 Minuten"), ("Ton", "Computer und Mikrofon, zusammen oder getrennt"),
               ("Videospeicher", "rund 80 MB bei 1080p 60"), ("Prozessor", "unter 1 %"), ("Grafikkarte", "NVIDIA, AMD, Intel (Beta)"),
@@ -75,9 +67,7 @@ TEXTS = {
              ("Warum warnt Windows vor der Datei?", "Das Programm hat noch keine digitale Signatur. Der Code ist offen, die SHA-256-Summe steht auf der Release-Seite.")]),
     "es": dict(
         title="Bobina - grabador de pantalla con repetición para Windows",
-        about="Grabador gratuito de pantalla y juegos para Windows. Repetición instantánea, overlay, FPS y temperatura. Un archivo de 2,5 MB y unos 80 MB de memoria de vídeo.",
-        head="Grabador de pantalla con repetición instantánea para Windows",
-        lead="Un solo archivo de 2,5 MB. Sin instalación, anuncios ni cuenta.",
+        about="Grabador gratuito de pantalla y juegos para Windows. Repetición instantánea, overlay, FPS y temperatura. Escrito en Rust, un archivo de 2,5 MB.",
         load="Descargar", code="Código fuente", scene="Overlay de Bobina sobre un juego: grabación, repetición, captura, micrófono, FPS y temperatura", window="Ventana de Bobina durante la grabación",
         rows=[("Vídeo", "H.264, HEVC, AV1, hasta 4K y 240 fps"), ("Repetición", "de 30 segundos a 30 minutos"), ("Audio", "equipo y micrófono, juntos o separados"),
               ("Memoria de vídeo", "unos 80 MB a 1080p 60"), ("Procesador", "menos del 1 %"), ("Tarjeta gráfica", "NVIDIA, AMD, Intel (beta)"),
@@ -89,9 +79,7 @@ TEXTS = {
              ("¿Por qué Windows avisa sobre el archivo?", "El programa aún no tiene firma digital. El código es abierto y la suma SHA-256 está en la página de la versión.")]),
     "pt": dict(
         title="Bobina - gravador de tela com replay instantâneo para Windows",
-        about="Gravador gratuito de tela e jogos para Windows. Replay instantâneo, overlay, FPS e temperatura. Um arquivo de 2,5 MB e cerca de 80 MB de memória de vídeo.",
-        head="Gravador de tela com replay instantâneo para Windows",
-        lead="Um único arquivo de 2,5 MB. Sem instalação, anúncios ou conta.",
+        about="Gravador gratuito de tela e jogos para Windows. Replay instantâneo, overlay, FPS e temperatura. Escrito em Rust, um arquivo de 2,5 MB.",
         load="Baixar", code="Código-fonte", scene="Overlay do Bobina sobre um jogo: gravação, replay, captura, microfone, FPS e temperatura", window="Janela do Bobina durante a gravação",
         rows=[("Vídeo", "H.264, HEVC, AV1, até 4K e 240 fps"), ("Replay", "de 30 segundos a 30 minutos"), ("Áudio", "computador e microfone, juntos ou separados"),
               ("Memória de vídeo", "cerca de 80 MB em 1080p 60"), ("Processador", "menos de 1%"), ("Placa de vídeo", "NVIDIA, AMD, Intel (beta)"),
@@ -103,9 +91,7 @@ TEXTS = {
              ("Por que o Windows avisa sobre o arquivo?", "O programa ainda não tem assinatura digital. O código é aberto e a soma SHA-256 está na página da versão.")]),
     "fr": dict(
         title="Bobina - enregistreur d'écran avec replay pour Windows",
-        about="Enregistreur d'écran et de jeux gratuit pour Windows. Replay instantané, overlay, FPS et température. Un fichier de 2,5 Mo, environ 80 Mo de mémoire vidéo.",
-        head="Enregistreur d'écran avec replay instantané pour Windows",
-        lead="Un seul fichier de 2,5 Mo. Sans installation, publicité ni compte.",
+        about="Enregistreur d'écran et de jeux gratuit pour Windows. Replay instantané, overlay, FPS et température. Écrit en Rust, un seul fichier de 2,5 Mo.",
         load="Télécharger", code="Code source", scene="Overlay de Bobina par-dessus un jeu : enregistrement, replay, capture, micro, FPS et température", window="Fenêtre de Bobina pendant l'enregistrement",
         rows=[("Vidéo", "H.264, HEVC, AV1, jusqu'à 4K et 240 fps"), ("Replay", "de 30 secondes à 30 minutes"), ("Son", "ordinateur et micro, ensemble ou séparés"),
               ("Mémoire vidéo", "environ 80 Mo en 1080p 60"), ("Processeur", "moins de 1 %"), ("Carte graphique", "NVIDIA, AMD, Intel (bêta)"),
@@ -117,9 +103,7 @@ TEXTS = {
              ("Pourquoi Windows met-il en garde contre le fichier ?", "Le programme n'a pas encore de signature numérique. Le code est ouvert et la somme SHA-256 figure sur la page de la version.")]),
     "it": dict(
         title="Bobina - registratore schermo con replay per Windows",
-        about="Registratore gratuito di schermo e giochi per Windows. Replay istantaneo, overlay, FPS e temperatura. Un file da 2,5 MB, circa 80 MB di memoria video.",
-        head="Registratore dello schermo con replay istantaneo per Windows",
-        lead="Un solo file da 2,5 MB. Senza installazione, pubblicità o account.",
+        about="Registratore gratuito di schermo e giochi per Windows. Replay istantaneo, overlay, FPS e temperatura. Scritto in Rust, un file da 2,5 MB.",
         load="Scarica", code="Codice sorgente", scene="Overlay di Bobina sopra un gioco: registrazione, replay, screenshot, microfono, FPS e temperatura", window="Finestra di Bobina durante la registrazione",
         rows=[("Video", "H.264, HEVC, AV1, fino a 4K e 240 fps"), ("Replay", "da 30 secondi a 30 minuti"), ("Audio", "computer e microfono, insieme o separati"),
               ("Memoria video", "circa 80 MB a 1080p 60"), ("Processore", "meno dell'1%"), ("Scheda video", "NVIDIA, AMD, Intel (beta)"),
@@ -131,9 +115,7 @@ TEXTS = {
              ("Perché Windows avvisa sul file?", "Il programma non ha ancora una firma digitale. Il codice è aperto e la somma SHA-256 è nella pagina della versione.")]),
     "pl": dict(
         title="Bobina - nagrywanie ekranu i powtórki dla Windows",
-        about="Darmowe nagrywanie ekranu i gier dla Windows. Natychmiastowa powtórka, nakładka, FPS i temperatura. Jeden plik 2,5 MB, około 80 MB pamięci wideo.",
-        head="Nagrywanie ekranu i natychmiastowa powtórka dla Windows",
-        lead="Jeden plik 2,5 MB. Bez instalacji, reklam i konta.",
+        about="Darmowe nagrywanie ekranu i gier dla Windows. Natychmiastowa powtórka, nakładka, FPS i temperatura. Napisane w Rust, jeden plik 2,5 MB.",
         load="Pobierz", code="Kod źródłowy", scene="Nakładka Bobina na grze: nagrywanie, powtórka, zrzut ekranu, mikrofon, FPS i temperatura", window="Okno Bobina podczas nagrywania",
         rows=[("Wideo", "H.264, HEVC, AV1, do 4K i 240 fps"), ("Powtórka", "od 30 sekund do 30 minut"), ("Dźwięk", "komputer i mikrofon, razem lub osobno"),
               ("Pamięć wideo", "około 80 MB przy 1080p 60"), ("Procesor", "poniżej 1%"), ("Karta graficzna", "NVIDIA, AMD, Intel (beta)"),
@@ -145,9 +127,7 @@ TEXTS = {
              ("Dlaczego Windows ostrzega przed plikiem?", "Program nie ma jeszcze podpisu cyfrowego. Kod jest otwarty, a suma SHA-256 znajduje się na stronie wydania.")]),
     "sv": dict(
         title="Bobina - skärminspelning med repris för Windows",
-        about="Gratis inspelning av skärm och spel för Windows. Direkt repris, overlay, FPS och temperatur. En fil på 2,5 MB, omkring 80 MB videominne.",
-        head="Skärminspelning med direkt repris för Windows",
-        lead="En enda fil på 2,5 MB. Ingen installation, reklam eller konto.",
+        about="Gratis inspelning av skärm och spel för Windows. Direkt repris, overlay, FPS och temperatur. Skriven i Rust, en fil på 2,5 MB.",
         load="Ladda ner", code="Källkod", scene="Bobinas overlay ovanpå ett spel: inspelning, repris, skärmbild, mikrofon, FPS och temperatur", window="Bobinas fönster under inspelning",
         rows=[("Video", "H.264, HEVC, AV1, upp till 4K och 240 fps"), ("Repris", "från 30 sekunder till 30 minuter"), ("Ljud", "dator och mikrofon, tillsammans eller separat"),
               ("Videominne", "omkring 80 MB i 1080p 60"), ("Processor", "under 1 %"), ("Grafikkort", "NVIDIA, AMD, Intel (beta)"),
@@ -159,9 +139,7 @@ TEXTS = {
              ("Varför varnar Windows för filen?", "Programmet har ingen digital signatur ännu. Koden är öppen och SHA-256-summan finns på versionens sida.")]),
     "tr": dict(
         title="Bobina - Windows için ekran kaydı ve anında tekrar",
-        about="Windows için ücretsiz ekran ve oyun kaydı. Anında tekrar, overlay, FPS ve sıcaklık. 2,5 MB tek dosya, yaklaşık 80 MB ekran kartı belleği.",
-        head="Windows için ekran kaydı ve anında tekrar",
-        lead="2,5 MB tek dosya. Kurulum, reklam ve hesap yok.",
+        about="Windows için ücretsiz ekran ve oyun kaydı. Anında tekrar, overlay, FPS ve sıcaklık. Rust ile yazıldı, 2,5 MB tek dosya.",
         load="İndir", code="Kaynak kodu", scene="Oyunun üzerinde Bobina: kayıt, tekrar, ekran görüntüsü, mikrofon, FPS ve sıcaklık", window="Kayıt sırasında Bobina penceresi",
         rows=[("Video", "H.264, HEVC, AV1, 4K ve 240 fps'ye kadar"), ("Tekrar", "30 saniyeden 30 dakikaya kadar"), ("Ses", "bilgisayar ve mikrofon, birlikte veya ayrı"),
               ("Ekran kartı belleği", "1080p 60'ta yaklaşık 80 MB"), ("İşlemci", "%1'den az"), ("Ekran kartı", "NVIDIA, AMD, Intel (beta)"),
@@ -172,6 +150,59 @@ TEXTS = {
              ("İnternete ne gönderilir?", "Yalnızca GitHub'da yeni sürüm denetimi, o da kapatılabilir. Kayıtlar bilgisayarda kalır."),
              ("Windows neden dosya için uyarı veriyor?", "Programın henüz dijital imzası yok. Kod açık, SHA-256 toplamı sürüm sayfasında.")]),
 }
+
+# What the comparison says. NVIDIA App: its system requirements. OBS: the unpacked archive of 33.0.0 and the limit in
+# its settings (21600 s). Xbox Game Bar: recording of the desktop is not offered, the longest clip is 10 minutes.
+NVIDIA = "https://www.nvidia.com/en-us/software/nvidia-app/system-requirements/"
+OBS = "https://github.com/obsproject/obs-studio/releases/tag/33.0.0"
+MORE = {
+    "ru": dict(head="Рекордер экрана на 2,5 МБ. NVIDIA App просит 600.", lead="Мгновенный повтор, оверлей и FPS в игре. Написан на Rust. Бесплатно.",
+               scale="Место на диске", yes="да", no="нет", hours="6 ч", inside="часть Windows", rows=["Место на диске", "Работает на AMD", "Длина повтора, до", "Оверлей в игре", "Запись рабочего стола", "Открытый код"],
+               note="NVIDIA App: системные требования. OBS Studio 33.0.0: архив после распаковки. Декабрь 2026.",
+               rust="Написана на Rust", why="Внутри нет ни Electron, ни браузера. Интерфейс рисуется без видеокарты, она достаётся игре."),
+    "uk": dict(head="Рекордер екрана на 2,5 МБ. NVIDIA App просить 600.", lead="Миттєвий повтор, оверлей і FPS у грі. Написаний на Rust. Безкоштовно.",
+               scale="Місце на диску", yes="так", no="ні", hours="6 год", inside="частина Windows", rows=["Місце на диску", "Працює на AMD", "Довжина повтору, до", "Оверлей у грі", "Запис робочого стола", "Відкритий код"],
+               note="NVIDIA App: системні вимоги. OBS Studio 33.0.0: архів після розпакування. Грудень 2026.",
+               rust="Написана на Rust", why="Усередині немає ні Electron, ні браузера. Інтерфейс малюється без відеокарти, вона дістається грі."),
+    "en": dict(head="A 2.5 MB screen recorder. NVIDIA App wants 600.", lead="Instant replay, overlay and FPS in the game. Written in Rust. Free.",
+               scale="Disk space", yes="yes", no="no", hours="6 h", inside="part of Windows", rows=["Disk space", "Works on AMD", "Replay, up to", "In-game overlay", "Desktop recording", "Open source"],
+               note="NVIDIA App: system requirements. OBS Studio 33.0.0: the archive once unpacked. December 2026.",
+               rust="Written in Rust", why="No Electron and no browser inside. The interface is drawn without the graphics card, which is left to the game."),
+    "de": dict(head="Ein Bildschirmrekorder mit 2,5 MB. NVIDIA App will 600.", lead="Sofort-Replay, Overlay und FPS im Spiel. In Rust geschrieben. Kostenlos.",
+               scale="Speicherplatz", yes="ja", no="nein", hours="6 Std.", inside="Teil von Windows", rows=["Speicherplatz", "Läuft mit AMD", "Replay, bis zu", "Overlay im Spiel", "Desktop-Aufnahme", "Quelloffen"],
+               note="NVIDIA App: Systemanforderungen. OBS Studio 33.0.0: entpacktes Archiv. Dezember 2026.",
+               rust="In Rust geschrieben", why="Kein Electron und kein Browser im Inneren. Die Oberfläche wird ohne Grafikkarte gezeichnet, die gehört dem Spiel."),
+    "es": dict(head="Un grabador de pantalla de 2,5 MB. NVIDIA App pide 600.", lead="Repetición instantánea, overlay y FPS en el juego. Escrito en Rust. Gratis.",
+               scale="Espacio en disco", yes="sí", no="no", hours="6 h", inside="parte de Windows", rows=["Espacio en disco", "Funciona con AMD", "Repetición, hasta", "Overlay en el juego", "Graba el escritorio", "Código abierto"],
+               note="NVIDIA App: requisitos del sistema. OBS Studio 33.0.0: archivo descomprimido. Diciembre de 2026.",
+               rust="Escrito en Rust", why="Dentro no hay Electron ni navegador. La interfaz se dibuja sin la tarjeta gráfica, que queda para el juego."),
+    "pt": dict(head="Um gravador de tela de 2,5 MB. O NVIDIA App pede 600.", lead="Replay instantâneo, overlay e FPS no jogo. Escrito em Rust. Grátis.",
+               scale="Espaço em disco", yes="sim", no="não", hours="6 h", inside="parte do Windows", rows=["Espaço em disco", "Funciona com AMD", "Replay, até", "Overlay no jogo", "Grava a área de trabalho", "Código aberto"],
+               note="NVIDIA App: requisitos do sistema. OBS Studio 33.0.0: arquivo descompactado. Dezembro de 2026.",
+               rust="Escrito em Rust", why="Sem Electron nem navegador por dentro. A interface é desenhada sem a placa de vídeo, que fica para o jogo."),
+    "fr": dict(head="Un enregistreur d'écran de 2,5 Mo. NVIDIA App en veut 600.", lead="Replay instantané, overlay et FPS en jeu. Écrit en Rust. Gratuit.",
+               scale="Espace disque", yes="oui", no="non", hours="6 h", inside="intégré à Windows", rows=["Espace disque", "Fonctionne sur AMD", "Replay, jusqu'à", "Overlay en jeu", "Capture du bureau", "Open source"],
+               note="NVIDIA App : configuration requise. OBS Studio 33.0.0 : archive décompressée. Décembre 2026.",
+               rust="Écrit en Rust", why="Ni Electron ni navigateur à l'intérieur. L'interface est dessinée sans la carte graphique, qui reste au jeu."),
+    "it": dict(head="Un registratore dello schermo da 2,5 MB. NVIDIA App ne chiede 600.", lead="Replay istantaneo, overlay e FPS nel gioco. Scritto in Rust. Gratis.",
+               scale="Spazio su disco", yes="sì", no="no", hours="6 ore", inside="parte di Windows", rows=["Spazio su disco", "Funziona su AMD", "Replay, fino a", "Overlay nel gioco", "Registra il desktop", "Open source"],
+               note="NVIDIA App: requisiti di sistema. OBS Studio 33.0.0: archivio estratto. Dicembre 2026.",
+               rust="Scritto in Rust", why="Dentro non c'è né Electron né un browser. L'interfaccia è disegnata senza la scheda video, che resta al gioco."),
+    "pl": dict(head="Rejestrator ekranu o rozmiarze 2,5 MB. NVIDIA App chce 600.", lead="Natychmiastowa powtórka, nakładka i FPS w grze. Napisany w Rust. Za darmo.",
+               scale="Miejsce na dysku", yes="tak", no="nie", hours="6 godz.", inside="część Windows", rows=["Miejsce na dysku", "Działa na AMD", "Powtórka, do", "Nakładka w grze", "Nagrywanie pulpitu", "Otwarty kod"],
+               note="NVIDIA App: wymagania systemowe. OBS Studio 33.0.0: archiwum po rozpakowaniu. Grudzień 2026.",
+               rust="Napisany w Rust", why="W środku nie ma Electrona ani przeglądarki. Interfejs jest rysowany bez karty graficznej, która zostaje dla gry."),
+    "sv": dict(head="En skärminspelare på 2,5 MB. NVIDIA App vill ha 600.", lead="Direkt repris, overlay och FPS i spelet. Skriven i Rust. Gratis.",
+               scale="Diskutrymme", yes="ja", no="nej", hours="6 tim", inside="del av Windows", rows=["Diskutrymme", "Fungerar på AMD", "Repris, upp till", "Overlay i spelet", "Spelar in skrivbordet", "Öppen källkod"],
+               note="NVIDIA App: systemkrav. OBS Studio 33.0.0: uppackat arkiv. December 2026.",
+               rust="Skriven i Rust", why="Ingen Electron och ingen webbläsare inuti. Gränssnittet ritas utan grafikkortet, som lämnas åt spelet."),
+    "tr": dict(head="2,5 MB'lık ekran kaydedici. NVIDIA App 600 istiyor.", lead="Oyunda anında tekrar, overlay ve FPS. Rust ile yazıldı. Ücretsiz.",
+               scale="Disk alanı", yes="evet", no="hayır", hours="6 sa", inside="Windows'un parçası", rows=["Disk alanı", "AMD'de çalışır", "Tekrar, en fazla", "Oyun içi overlay", "Masaüstü kaydı", "Açık kaynak"],
+               note="NVIDIA App: sistem gereksinimleri. OBS Studio 33.0.0: açılmış arşiv. Aralık 2026.",
+               rust="Rust ile yazıldı", why="İçinde Electron veya tarayıcı yok. Arayüz ekran kartı olmadan çizilir, kart oyuna kalır."),
+}
+for lang, more in MORE.items():
+    TEXTS[lang] = {**{k: v for k, v in TEXTS[lang].items()}, **more, "facts": TEXTS[lang]["rows"][:-1], "versus": more["rows"]}
 
 CSS = (pathlib.Path(__file__).parent / "style.css").read_text()
 CSS = re.sub(r"\s*([{}:;,>])\s*", r"\1", re.sub(r"\s+", " ", CSS)).replace(";}", "}").strip()
@@ -196,7 +227,7 @@ def page(n, lang):
     alt += f'<link rel="alternate" hreflang="x-default" href="{BASE}/">'
     data = [
         {"@type": "SoftwareApplication", "name": "Bobina", "applicationCategory": "MultimediaApplication", "operatingSystem": "Windows 10, Windows 11",
-         "softwareVersion": VERSION, "description": t["about"], "url": BASE + path(lang), "downloadUrl": FILE, "inLanguage": lang,
+         "softwareVersion": VERSION, "fileSize": "2.5MB", "description": t["about"], "url": BASE + path(lang), "downloadUrl": FILE, "inLanguage": lang,
          "screenshot": f"{BASE}/img/{lang}.webp", "license": "https://opensource.org/license/mit",
          "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}},
         {"@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": q, "acceptedAnswer": {"@type": "Answer", "text": x}} for q, x in t["faq"]]},
@@ -204,10 +235,18 @@ def page(n, lang):
     langs = "".join(
         f'<li><a href="{up + (l + "/" if l != "en" else "#en")}" lang="{l}" hreflang="{l}"{" aria-current=true" if l == lang else ""}>{name}</a></li>'
         for l, name in LANGS)
-    rows = "".join(f"<div><dt>{e(k)}</dt><dd>{e(v)}</dd></div>" for k, v in t["rows"])
+    rows = "".join(f"<div><dt>{e(k)}</dt><dd>{e(v)}</dd></div>" for k, v in t["facts"])
     names = [("overlay", "panel"), ("record", "record"), ("replay", "replay"), ("save_replay", "save"), ("shot", "shot"), ("mic", "mic"), ("stats", "stats")]
     keys = "".join(
         f"<div><dt>{e(a[x])}</dt><dd>" + " ".join(f"<kbd>{e(p)}</kbd>" for p in KEYS[k].split("+")) + "</dd></div>" for x, k in names)
+    own_size = ("2.5" if lang == "en" else "2,5") + " " + a["mb"]
+    small, big, obs = f'<b>{own_size}</b>', f'600 {a["mb"]}', f'550 {a["mb"]}'
+    y, no = t["yes"], t["no"]
+    cells = [(own_size, big, obs, t["inside"]), (y, no, y, y), (f'30 {a["min"]}', f'20 {a["min"]}', t["hours"], f'10 {a["min"]}'),
+             (y, y, no, y), (y, y, y, no), (y, no, y, no)]
+    td = lambda x: f'<td class="no">{e(x)}</td>' if x == no else f"<td>{e(x)}</td>"
+    versus = "".join(f'<tr><th scope="row">{e(k)}</th>{"".join(map(td, c))}</tr>' for k, c in zip(t["versus"], cells))
+    note = e(t["note"]).replace("NVIDIA App", f'<a href="{NVIDIA}">NVIDIA App</a>', 1).replace("OBS Studio", f'<a href="{OBS}">OBS Studio</a>', 1)
     faq = "".join(f"<h3>{e(q)}</h3><p>{e(x)}</p>" for q, x in t["faq"])
     own = next(name for l, name in LANGS if l == lang)
     return f"""<!DOCTYPE html>
@@ -243,9 +282,25 @@ def page(n, lang):
 <p>{e(t["lead"])}</p>
 <a class="load" href="{FILE}">{e(t["load"])}</a>
 </section>
-<picture><source media="(max-width:640px)" srcset="{up}img/{lang}-m.webp" width="800" height="900"><img class="scene" src="{up}img/{lang}.webp" width="1600" height="900" alt="{e(t["scene"])}"></picture>
+<figure class="scale" aria-label="{e(t["scale"])}">
+<div class="own"><span>Bobina {small}</span><i></i></div>
+<div><i><span>OBS Studio <b>{obs}</b></span></i></div>
+<div><i><span>NVIDIA App <b>{big}</b></span></i></div>
+</figure>
+<picture><source media="(max-width:640px)" srcset="{up}img/{lang}-m.webp" width="800" height="900"><img class="scene" src="{up}img/{lang}.webp" width="1600" height="900" loading="lazy" alt="{e(t["scene"])}"></picture>
+<section class="versus">
+<table>
+<thead><tr><td></td><th scope="col">Bobina</th><th scope="col">NVIDIA App</th><th scope="col">OBS Studio</th><th scope="col">Xbox Game Bar</th></tr></thead>
+<tbody>{versus}</tbody>
+</table>
+<p class="note">{note}</p>
+</section>
 <section class="facts">
+<div>
+<h2>{e(t["rust"])}</h2>
+<p>{e(t["why"])}</p>
 <dl>{rows}</dl>
+</div>
 <img src="{up}img/{lang}-w.webp" width="360" height="640" loading="lazy" alt="{e(t["window"])}">
 </section>
 <section class="half">
