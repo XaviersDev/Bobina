@@ -1,14 +1,13 @@
 # Bobina
 
-Screen recorder with instant replay for Windows. Written in Rust. NVIDIA, AMD and Intel (beta). A single 2.5 MB file, no installer.
+Screen recorder with instant replay for Windows. Written in Rust. NVIDIA, AMD and Intel (beta). About 80 MB of video memory at 1080p 60.
 
-[Download](https://github.com/XaviersDev/Bobina/releases/latest/download/bobina.exe), [website](https://xaviersdev.github.io/Bobina/), [Русский](README.ru.md)
+[Download](https://github.com/XaviersDev/Bobina/releases/latest/download/bobina-setup.exe), [website](https://xaviersdev.github.io/Bobina/), [Русский](README.ru.md)
 
 ![Overlay](docs/img/en.webp)
 
 - recording and instant replay
 - H.264, HEVC, AV1, up to 4K and 240 fps
-- about 80 MB of video memory at 1080p 60
 - FPS, load, temperature and memory over the game
 - a folder for every game
 - an HDR screen is recorded in ordinary colours

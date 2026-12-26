@@ -1,8 +1,8 @@
 # Bobina
 
-Запись экрана и мгновенный повтор для Windows. Написана на Rust, работает на NVIDIA, AMD и Intel (бета). Один файл на 2,5 МБ, без установки.
+Запись экрана и мгновенный повтор для Windows. Написана на Rust, работает на NVIDIA, AMD и Intel (бета). Около 80 МБ видеопамяти при 1080p 60.
 
-[Скачать](https://github.com/XaviersDev/Bobina/releases/latest/download/bobina.exe), [сайт](https://xaviersdev.github.io/Bobina/ru/), [English](README.md)
+[Скачать](https://github.com/XaviersDev/Bobina/releases/latest/download/bobina-setup.exe), [сайт](https://xaviersdev.github.io/Bobina/ru/), [English](README.md)
 
 ![Оверлей](docs/img/ru.webp)
 

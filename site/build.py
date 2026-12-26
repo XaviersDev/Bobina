@@ -2,13 +2,13 @@
 
 The names of buttons and shortcuts come from src/text.rs and src/settings.rs, so the site says what the program says.
 """
-import html, json, pathlib, re, sys
+import html, json, os, pathlib, re, sys
 
 ROOT = pathlib.Path(__file__).parent.parent
 OUT = ROOT / "docs"
 BASE = (sys.argv[1] if len(sys.argv) > 1 else "https://xaviersdev.github.io/Bobina").rstrip("/")
 REPO = "https://github.com/XaviersDev/Bobina"
-FILE = REPO + "/releases/latest/download/bobina.exe"
+FILE = REPO + "/releases/latest/download/bobina-setup.exe"
 VERSION = re.search(r'^version = "(.+?)"', (ROOT / "Cargo.toml").read_text(), re.M)[1]
 
 source = (ROOT / "src/text.rs").read_text(encoding="utf-8")
@@ -151,54 +151,42 @@ TEXTS = {
              ("Windows neden dosya için uyarı veriyor?", "Programın henüz dijital imzası yok. Kod açık, SHA-256 toplamı sürüm sayfasında.")]),
 }
 
-# What the comparison says. NVIDIA App: its system requirements. OBS: the unpacked archive of 33.0.0 and the limit in
-# its settings (21600 s). Xbox Game Bar: recording of the desktop is not offered, the longest clip is 10 minutes.
-NVIDIA = "https://www.nvidia.com/en-us/software/nvidia-app/system-requirements/"
-OBS = "https://github.com/obsproject/obs-studio/releases/tag/33.0.0"
+# What the comparison says. NVIDIA App: only GeForce in its requirements. OBS: 21600 s is the limit in its settings.
+# Xbox Game Bar: recording of the desktop is not offered, the longest clip is 10 minutes.
+# One percent: 80 MB for 1080p 60 in H.264, of 8 GB.
 MORE = {
-    "ru": dict(head="Рекордер экрана на 2,5 МБ. NVIDIA App просит 600.", lead="Мгновенный повтор, оверлей и FPS в игре. Написан на Rust. Бесплатно.",
-               scale="Место на диске", yes="да", no="нет", hours="6 ч", inside="часть Windows", rows=["Место на диске", "Работает на AMD", "Длина повтора, до", "Оверлей в игре", "Запись рабочего стола", "Открытый код"],
-               note="NVIDIA App: системные требования. OBS Studio 33.0.0: архив после распаковки. Декабрь 2026.",
+    "ru": dict(head="Запись экрана, которая берёт 1 % видеопамяти", lead="Мгновенный повтор, оверлей и FPS в игре. Проверено в GTA VI на карте с 8 ГБ. Написана на Rust, бесплатно.",
+               scale="Видеопамять карты на 8 ГБ", rest="остальное игре", yes="да", no="нет", hours="6 ч", rows=["Работает на AMD", "Длина повтора, до", "Оверлей в игре", "Запись рабочего стола", "Открытый код"],
                rust="Написана на Rust", why="Внутри нет ни Electron, ни браузера. Интерфейс рисуется без видеокарты, она достаётся игре."),
-    "uk": dict(head="Рекордер екрана на 2,5 МБ. NVIDIA App просить 600.", lead="Миттєвий повтор, оверлей і FPS у грі. Написаний на Rust. Безкоштовно.",
-               scale="Місце на диску", yes="так", no="ні", hours="6 год", inside="частина Windows", rows=["Місце на диску", "Працює на AMD", "Довжина повтору, до", "Оверлей у грі", "Запис робочого стола", "Відкритий код"],
-               note="NVIDIA App: системні вимоги. OBS Studio 33.0.0: архів після розпакування. Грудень 2026.",
+    "uk": dict(head="Запис екрана, який бере 1 % відеопам'яті", lead="Миттєвий повтор, оверлей і FPS у грі. Перевірено в GTA VI на карті з 8 ГБ. Написано на Rust, безкоштовно.",
+               scale="Відеопам'ять карти на 8 ГБ", rest="решта для гри", yes="так", no="ні", hours="6 год", rows=["Працює на AMD", "Довжина повтору, до", "Оверлей у грі", "Запис робочого стола", "Відкритий код"],
                rust="Написана на Rust", why="Усередині немає ні Electron, ні браузера. Інтерфейс малюється без відеокарти, вона дістається грі."),
-    "en": dict(head="A 2.5 MB screen recorder. NVIDIA App wants 600.", lead="Instant replay, overlay and FPS in the game. Written in Rust. Free.",
-               scale="Disk space", yes="yes", no="no", hours="6 h", inside="part of Windows", rows=["Disk space", "Works on AMD", "Replay, up to", "In-game overlay", "Desktop recording", "Open source"],
-               note="NVIDIA App: system requirements. OBS Studio 33.0.0: the archive once unpacked. December 2026.",
+    "en": dict(head="Screen recording that takes 1% of video memory", lead="Instant replay, overlay and FPS in the game. Tested in GTA VI on an 8 GB card. Written in Rust, free.",
+               scale="Memory of an 8 GB graphics card", rest="the rest is for the game", yes="yes", no="no", hours="6 h", rows=["Works on AMD", "Replay, up to", "In-game overlay", "Desktop recording", "Open source"],
                rust="Written in Rust", why="No Electron and no browser inside. The interface is drawn without the graphics card, which is left to the game."),
-    "de": dict(head="Ein Bildschirmrekorder mit 2,5 MB. NVIDIA App will 600.", lead="Sofort-Replay, Overlay und FPS im Spiel. In Rust geschrieben. Kostenlos.",
-               scale="Speicherplatz", yes="ja", no="nein", hours="6 Std.", inside="Teil von Windows", rows=["Speicherplatz", "Läuft mit AMD", "Replay, bis zu", "Overlay im Spiel", "Desktop-Aufnahme", "Quelloffen"],
-               note="NVIDIA App: Systemanforderungen. OBS Studio 33.0.0: entpacktes Archiv. Dezember 2026.",
+    "de": dict(head="Bildschirmaufnahme mit 1 % des Videospeichers", lead="Sofort-Replay, Overlay und FPS im Spiel. Getestet in GTA VI auf einer Karte mit 8 GB. In Rust geschrieben, kostenlos.",
+               scale="Speicher einer Grafikkarte mit 8 GB", rest="der Rest gehört dem Spiel", yes="ja", no="nein", hours="6 Std.", rows=["Läuft mit AMD", "Replay, bis zu", "Overlay im Spiel", "Desktop-Aufnahme", "Quelloffen"],
                rust="In Rust geschrieben", why="Kein Electron und kein Browser im Inneren. Die Oberfläche wird ohne Grafikkarte gezeichnet, die gehört dem Spiel."),
-    "es": dict(head="Un grabador de pantalla de 2,5 MB. NVIDIA App pide 600.", lead="Repetición instantánea, overlay y FPS en el juego. Escrito en Rust. Gratis.",
-               scale="Espacio en disco", yes="sí", no="no", hours="6 h", inside="parte de Windows", rows=["Espacio en disco", "Funciona con AMD", "Repetición, hasta", "Overlay en el juego", "Graba el escritorio", "Código abierto"],
-               note="NVIDIA App: requisitos del sistema. OBS Studio 33.0.0: archivo descomprimido. Diciembre de 2026.",
+    "es": dict(head="Graba la pantalla con el 1 % de la memoria de vídeo", lead="Repetición instantánea, overlay y FPS en el juego. Probado en GTA VI con una tarjeta de 8 GB. Escrito en Rust, gratis.",
+               scale="Memoria de una tarjeta de 8 GB", rest="el resto es para el juego", yes="sí", no="no", hours="6 h", rows=["Funciona con AMD", "Repetición, hasta", "Overlay en el juego", "Graba el escritorio", "Código abierto"],
                rust="Escrito en Rust", why="Dentro no hay Electron ni navegador. La interfaz se dibuja sin la tarjeta gráfica, que queda para el juego."),
-    "pt": dict(head="Um gravador de tela de 2,5 MB. O NVIDIA App pede 600.", lead="Replay instantâneo, overlay e FPS no jogo. Escrito em Rust. Grátis.",
-               scale="Espaço em disco", yes="sim", no="não", hours="6 h", inside="parte do Windows", rows=["Espaço em disco", "Funciona com AMD", "Replay, até", "Overlay no jogo", "Grava a área de trabalho", "Código aberto"],
-               note="NVIDIA App: requisitos do sistema. OBS Studio 33.0.0: arquivo descompactado. Dezembro de 2026.",
+    "pt": dict(head="Grava a tela com 1% da memória de vídeo", lead="Replay instantâneo, overlay e FPS no jogo. Testado no GTA VI em uma placa de 8 GB. Escrito em Rust, grátis.",
+               scale="Memória de uma placa de 8 GB", rest="o resto é do jogo", yes="sim", no="não", hours="6 h", rows=["Funciona com AMD", "Replay, até", "Overlay no jogo", "Grava a área de trabalho", "Código aberto"],
                rust="Escrito em Rust", why="Sem Electron nem navegador por dentro. A interface é desenhada sem a placa de vídeo, que fica para o jogo."),
-    "fr": dict(head="Un enregistreur d'écran de 2,5 Mo. NVIDIA App en veut 600.", lead="Replay instantané, overlay et FPS en jeu. Écrit en Rust. Gratuit.",
-               scale="Espace disque", yes="oui", no="non", hours="6 h", inside="intégré à Windows", rows=["Espace disque", "Fonctionne sur AMD", "Replay, jusqu'à", "Overlay en jeu", "Capture du bureau", "Open source"],
-               note="NVIDIA App : configuration requise. OBS Studio 33.0.0 : archive décompressée. Décembre 2026.",
+    "fr": dict(head="Enregistrer l'écran avec 1 % de la mémoire vidéo", lead="Replay instantané, overlay et FPS en jeu. Testé dans GTA VI sur une carte de 8 Go. Écrit en Rust, gratuit.",
+               scale="Mémoire d'une carte de 8 Go", rest="le reste est pour le jeu", yes="oui", no="non", hours="6 h", rows=["Fonctionne sur AMD", "Replay, jusqu'à", "Overlay en jeu", "Capture du bureau", "Open source"],
                rust="Écrit en Rust", why="Ni Electron ni navigateur à l'intérieur. L'interface est dessinée sans la carte graphique, qui reste au jeu."),
-    "it": dict(head="Un registratore dello schermo da 2,5 MB. NVIDIA App ne chiede 600.", lead="Replay istantaneo, overlay e FPS nel gioco. Scritto in Rust. Gratis.",
-               scale="Spazio su disco", yes="sì", no="no", hours="6 ore", inside="parte di Windows", rows=["Spazio su disco", "Funziona su AMD", "Replay, fino a", "Overlay nel gioco", "Registra il desktop", "Open source"],
-               note="NVIDIA App: requisiti di sistema. OBS Studio 33.0.0: archivio estratto. Dicembre 2026.",
+    "it": dict(head="Registra lo schermo con l'1% della memoria video", lead="Replay istantaneo, overlay e FPS nel gioco. Provato in GTA VI su una scheda da 8 GB. Scritto in Rust, gratis.",
+               scale="Memoria di una scheda da 8 GB", rest="il resto è per il gioco", yes="sì", no="no", hours="6 ore", rows=["Funziona su AMD", "Replay, fino a", "Overlay nel gioco", "Registra il desktop", "Open source"],
                rust="Scritto in Rust", why="Dentro non c'è né Electron né un browser. L'interfaccia è disegnata senza la scheda video, che resta al gioco."),
-    "pl": dict(head="Rejestrator ekranu o rozmiarze 2,5 MB. NVIDIA App chce 600.", lead="Natychmiastowa powtórka, nakładka i FPS w grze. Napisany w Rust. Za darmo.",
-               scale="Miejsce na dysku", yes="tak", no="nie", hours="6 godz.", inside="część Windows", rows=["Miejsce na dysku", "Działa na AMD", "Powtórka, do", "Nakładka w grze", "Nagrywanie pulpitu", "Otwarty kod"],
-               note="NVIDIA App: wymagania systemowe. OBS Studio 33.0.0: archiwum po rozpakowaniu. Grudzień 2026.",
+    "pl": dict(head="Nagrywanie ekranu za 1% pamięci wideo", lead="Natychmiastowa powtórka, nakładka i FPS w grze. Sprawdzone w GTA VI na karcie 8 GB. Napisane w Rust, za darmo.",
+               scale="Pamięć karty 8 GB", rest="reszta dla gry", yes="tak", no="nie", hours="6 godz.", rows=["Działa na AMD", "Powtórka, do", "Nakładka w grze", "Nagrywanie pulpitu", "Otwarty kod"],
                rust="Napisany w Rust", why="W środku nie ma Electrona ani przeglądarki. Interfejs jest rysowany bez karty graficznej, która zostaje dla gry."),
-    "sv": dict(head="En skärminspelare på 2,5 MB. NVIDIA App vill ha 600.", lead="Direkt repris, overlay och FPS i spelet. Skriven i Rust. Gratis.",
-               scale="Diskutrymme", yes="ja", no="nej", hours="6 tim", inside="del av Windows", rows=["Diskutrymme", "Fungerar på AMD", "Repris, upp till", "Overlay i spelet", "Spelar in skrivbordet", "Öppen källkod"],
-               note="NVIDIA App: systemkrav. OBS Studio 33.0.0: uppackat arkiv. December 2026.",
+    "sv": dict(head="Skärminspelning som tar 1 % av videominnet", lead="Direkt repris, overlay och FPS i spelet. Testad i GTA VI på ett kort med 8 GB. Skriven i Rust, gratis.",
+               scale="Minnet på ett kort med 8 GB", rest="resten är för spelet", yes="ja", no="nej", hours="6 tim", rows=["Fungerar på AMD", "Repris, upp till", "Overlay i spelet", "Spelar in skrivbordet", "Öppen källkod"],
                rust="Skriven i Rust", why="Ingen Electron och ingen webbläsare inuti. Gränssnittet ritas utan grafikkortet, som lämnas åt spelet."),
-    "tr": dict(head="2,5 MB'lık ekran kaydedici. NVIDIA App 600 istiyor.", lead="Oyunda anında tekrar, overlay ve FPS. Rust ile yazıldı. Ücretsiz.",
-               scale="Disk alanı", yes="evet", no="hayır", hours="6 sa", inside="Windows'un parçası", rows=["Disk alanı", "AMD'de çalışır", "Tekrar, en fazla", "Oyun içi overlay", "Masaüstü kaydı", "Açık kaynak"],
-               note="NVIDIA App: sistem gereksinimleri. OBS Studio 33.0.0: açılmış arşiv. Aralık 2026.",
+    "tr": dict(head="Ekran kartı belleğinin %1'iyle ekran kaydı", lead="Oyunda anında tekrar, overlay ve FPS. GTA VI'da 8 GB kartla denendi. Rust ile yazıldı, ücretsiz.",
+               scale="8 GB ekran kartının belleği", rest="kalanı oyuna", yes="evet", no="hayır", hours="6 sa", rows=["AMD'de çalışır", "Tekrar, en fazla", "Oyun içi overlay", "Masaüstü kaydı", "Açık kaynak"],
                rust="Rust ile yazıldı", why="İçinde Electron veya tarayıcı yok. Arayüz ekran kartı olmadan çizilir, kart oyuna kalır."),
 }
 for lang, more in MORE.items():
@@ -227,7 +215,7 @@ def page(n, lang):
     alt += f'<link rel="alternate" hreflang="x-default" href="{BASE}/">'
     data = [
         {"@type": "SoftwareApplication", "name": "Bobina", "applicationCategory": "MultimediaApplication", "operatingSystem": "Windows 10, Windows 11",
-         "softwareVersion": VERSION, "fileSize": "2.5MB", "description": t["about"], "url": BASE + path(lang), "downloadUrl": FILE, "inLanguage": lang,
+         "softwareVersion": VERSION, "description": t["about"], "url": BASE + path(lang), "downloadUrl": FILE, "inLanguage": lang,
          "screenshot": f"{BASE}/img/{lang}.webp", "license": "https://opensource.org/license/mit",
          "offers": {"@type": "Offer", "price": "0", "priceCurrency": "USD"}},
         {"@type": "FAQPage", "mainEntity": [{"@type": "Question", "name": q, "acceptedAnswer": {"@type": "Answer", "text": x}} for q, x in t["faq"]]},
@@ -239,14 +227,11 @@ def page(n, lang):
     names = [("overlay", "panel"), ("record", "record"), ("replay", "replay"), ("save_replay", "save"), ("shot", "shot"), ("mic", "mic"), ("stats", "stats")]
     keys = "".join(
         f"<div><dt>{e(a[x])}</dt><dd>" + " ".join(f"<kbd>{e(p)}</kbd>" for p in KEYS[k].split("+")) + "</dd></div>" for x, k in names)
-    own_size = ("2.5" if lang == "en" else "2,5") + " " + a["mb"]
-    small, big, obs = f'<b>{own_size}</b>', f'600 {a["mb"]}', f'550 {a["mb"]}'
     y, no = t["yes"], t["no"]
-    cells = [(own_size, big, obs, t["inside"]), (y, no, y, y), (f'30 {a["min"]}', f'20 {a["min"]}', t["hours"], f'10 {a["min"]}'),
+    cells = [(y, no, y, y), (f'30 {a["min"]}', f'20 {a["min"]}', t["hours"], f'10 {a["min"]}'),
              (y, y, no, y), (y, y, y, no), (y, no, y, no)]
     td = lambda x: f'<td class="no">{e(x)}</td>' if x == no else f"<td>{e(x)}</td>"
     versus = "".join(f'<tr><th scope="row">{e(k)}</th>{"".join(map(td, c))}</tr>' for k, c in zip(t["versus"], cells))
-    note = e(t["note"]).replace("NVIDIA App", f'<a href="{NVIDIA}">NVIDIA App</a>', 1).replace("OBS Studio", f'<a href="{OBS}">OBS Studio</a>', 1)
     faq = "".join(f"<h3>{e(q)}</h3><p>{e(x)}</p>" for q, x in t["faq"])
     own = next(name for l, name in LANGS if l == lang)
     return f"""<!DOCTYPE html>
@@ -282,10 +267,10 @@ def page(n, lang):
 <p>{e(t["lead"])}</p>
 <a class="load" href="{FILE}">{e(t["load"])}</a>
 </section>
-<figure class="scale" aria-label="{e(t["scale"])}">
-<div class="own"><span>Bobina {small}</span><i></i></div>
-<div><i><span>OBS Studio <b>{obs}</b></span></i></div>
-<div><i><span>NVIDIA App <b>{big}</b></span></i></div>
+<figure class="scale">
+<figcaption>{e(t["scale"])}</figcaption>
+<div><i></i></div>
+<p><b>Bobina 80 {a["mb"]}</b><span>{e(t["rest"])}</span></p>
 </figure>
 <picture><source media="(max-width:640px)" srcset="{up}img/{lang}-m.webp" width="800" height="900"><img class="scene" src="{up}img/{lang}.webp" width="1600" height="900" loading="lazy" alt="{e(t["scene"])}"></picture>
 <section class="versus">
@@ -293,7 +278,6 @@ def page(n, lang):
 <thead><tr><td></td><th scope="col">Bobina</th><th scope="col">NVIDIA App</th><th scope="col">OBS Studio</th><th scope="col">Xbox Game Bar</th></tr></thead>
 <tbody>{versus}</tbody>
 </table>
-<p class="note">{note}</p>
 </section>
 <section class="facts">
 <div>

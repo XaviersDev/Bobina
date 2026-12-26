@@ -15,6 +15,7 @@ mod keys;
 mod owner;
 mod replay;
 mod settings;
+mod setup;
 mod shell;
 mod shot;
 mod stats;
@@ -26,7 +27,7 @@ mod view;
 use windows::core::w;
 use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS, LPARAM, WAIT_ABANDONED, WAIT_OBJECT_0, WPARAM};
 use windows::Win32::System::Threading::{CreateMutexW, WaitForSingleObject};
-use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, PostMessageW, WM_COMMAND};
+use windows::Win32::UI::WindowsAndMessaging::{FindWindowW, PostMessageW};
 
 fn log() {
     let dir = settings::data_dir();
@@ -51,12 +52,17 @@ fn main() {
         std::process::exit(check::run(args.get(1).map(Into::into)));
     }
     if args.first().is_some_and(|a| a == "--quit") {
-        unsafe {
-            for _ in 0..100 {
-                let Ok(h) = FindWindowW(app::CLASS, None) else { return };
-                let _ = PostMessageW(h, WM_COMMAND, WPARAM(shell::M_EXIT), LPARAM(0));
-                std::thread::sleep(std::time::Duration::from_millis(100));
-            }
+        setup::quit();
+        return;
+    }
+    if args.first().is_some_and(|a| a == "--uninstall") {
+        return setup::uninstall();
+    }
+    let gone = args.get(1).filter(|_| args[0] == "--remove").map(Into::into);
+    let name = std::env::current_exe().ok().and_then(|e| Some(e.file_stem()?.to_string_lossy().to_lowercase()));
+    if gone.is_some() || args.is_empty() && name.is_some_and(|n| n.contains("setup")) {
+        if let Err(e) = setup::run(gone) {
+            eprintln!("{e}");
         }
         return;
     }
@@ -77,6 +83,7 @@ fn main() {
     }
     log();
     update::clean();
+    setup::refresh();
     tracing::info!("Bobina {}", env!("CARGO_PKG_VERSION"));
     if let Err(e) = app::run(args.iter().any(|a| a == "--tray")) {
         tracing::error!("{e}");

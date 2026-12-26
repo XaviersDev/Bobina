@@ -6,6 +6,7 @@ on:
 
 permissions:
   contents: write
+  pages: write
 
 jobs:
   build:
@@ -17,11 +18,34 @@ jobs:
         run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
       - run: cargo test --release --locked
       - run: cargo build --release --locked
+      - name: The installer is the program under another name
+        shell: bash
+        run: cp target/release/bobina.exe target/release/bobina-setup.exe
       - name: Release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           # The release is there already if the tag was made together with it on the website.
-          gh release upload "$GITHUB_REF_NAME" target/release/bobina.exe --clobber ||
-          gh release create "$GITHUB_REF_NAME" target/release/bobina.exe --title "Bobina ${GITHUB_REF_NAME#v}" --generate-notes
+          gh release upload "$GITHUB_REF_NAME" target/release/bobina-setup.exe target/release/bobina.exe --clobber ||
+          gh release create "$GITHUB_REF_NAME" target/release/bobina-setup.exe target/release/bobina.exe --title "Bobina ${GITHUB_REF_NAME#v}" --generate-notes
+
+  # The site names the version and points at the installer.
+  site:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 site/build.py
+          git add docs
+          git diff --cached --quiet && exit 0
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Site for $GITHUB_REF_NAME"
+          git push
+          gh api -X POST "repos/$GITHUB_REPOSITORY/pages/builds"

@@ -222,7 +222,7 @@ impl Drop for Layer {
     }
 }
 
-fn header(w: i32, h: i32) -> BITMAPINFO {
+pub fn header(w: i32, h: i32) -> BITMAPINFO {
     BITMAPINFO {
         bmiHeader: BITMAPINFOHEADER {
             biSize: size_of::<BITMAPINFOHEADER>() as u32,
@@ -236,7 +236,7 @@ fn header(w: i32, h: i32) -> BITMAPINFO {
     }
 }
 
-fn to_bgra(src: &[u8], out: &mut [u8]) {
+pub fn to_bgra(src: &[u8], out: &mut [u8]) {
     for (s, d) in src.chunks_exact(4).zip(out.chunks_exact_mut(4)) {
         d.copy_from_slice(&[s[2], s[1], s[0], s[3]]);
     }

@@ -1,6 +1,6 @@
 [package]
 name = "bobina"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 license = "MIT"
 description = "Screen recorder with instant replay"
@@ -37,6 +37,7 @@ features = [
   "Win32_Graphics_Dxgi",
   "Win32_Graphics_Dxgi_Common",
   "Win32_Graphics_Gdi",
+  "Win32_Graphics_Imaging",
   "Win32_Media",
   "Win32_Media_Audio",
   "Win32_Media_MediaFoundation",

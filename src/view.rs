@@ -1090,3 +1090,89 @@ pub fn stats(c: &mut Canvas, set: &Settings, values: &[[String; 2]; LINES.len()]
         y += STAT;
     }
 }
+
+// ---------------------------------------------------------------------------------------------
+// The installer
+
+pub const SETUP_W: f32 = 720.0;
+pub const SETUP_H: f32 = 440.0;
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum SetupAct {
+    Close,
+    Minimize,
+    Folder,
+    Desktop,
+    Go,
+}
+
+pub struct SetupData<'a> {
+    pub t: &'static Texts,
+    pub back: &'a Pixmap,
+    pub dir: &'a str,
+    /// A shortcut on the desktop is wanted.
+    pub desktop: bool,
+    /// Take the program away.
+    pub remove: bool,
+    /// Another version is there already.
+    pub again: bool,
+    pub busy: bool,
+    pub failed: bool,
+    pub mouse: Option<(f32, f32)>,
+    pub spin: f32,
+}
+
+pub fn setup(c: &mut Canvas, d: &SetupData) -> Vec<(Area, SetupAct)> {
+    const TOP: f32 = 340.0;
+    let mut hits = Vec::new();
+    let over = |a: Area| d.mouse.is_some_and(|(x, y)| a.has(x, y));
+    c.clear(BG);
+    c.cover(d.back, Area::new(0.0, 0.0, SETUP_W, TOP), 0.0);
+    gfx::reel(c, 66.0, 205.0, 31.0, 0.0, TEXT);
+    c.text("Bobina", 114.0, 221.0, 46.0, Weight::Medium, Align::Left, TEXT);
+    for (i, x, act) in [(Icon::Minimize, SETUP_W - 62.0, SetupAct::Minimize), (Icon::Close, SETUP_W - 28.0, SetupAct::Close)] {
+        let a = Area::new(x - 17.0, 10.0, 34.0, 34.0);
+        icon(c, i, x, 27.0, 19.0, if over(a) { TEXT } else { Rgba(200, 190, 192, 255) });
+        hits.push((a, act));
+    }
+
+    let button = Area::new(SETUP_W - 28.0 - 168.0, TOP + 18.0, 168.0, 64.0);
+    let field = Area::new(28.0, TOP + 18.0, button.x - 20.0 - 28.0, 36.0);
+    let folder = !d.remove && !d.busy;
+    c.round(field, 10.0, Rgba(36, 36, 39, 255));
+    c.text_fit(d.dir, field.x + 14.0, field.y + 23.0, 13.5, Weight::Regular, Align::Left, if d.remove { DIM } else { TEXT }, field.w - if d.remove { 28.0 } else { 62.0 });
+    if !d.remove {
+        icon(c, Icon::Folder, field.right() - 22.0, field.y + 18.0, 19.0, if folder && over(field) { TEXT } else { DIM });
+    }
+    if folder {
+        hits.push((field, SetupAct::Folder));
+    }
+
+    let base = TOP + 75.0;
+    if d.failed {
+        c.text_fit(d.t.e_write, 28.0, base, 13.5, Weight::Regular, Align::Left, Rgba(255, 92, 98, 255), field.w);
+    } else if d.remove {
+        c.text(d.t.kept, 28.0, base, 13.5, Weight::Regular, Align::Left, DIM);
+    } else {
+        let b = Area::new(28.0, base - 13.5, 18.0, 18.0);
+        if d.desktop {
+            c.round(b, 5.0, RED);
+            c.line(&[(b.x + 4.6, b.y + 9.4), (b.x + 7.8, b.y + 12.5), (b.x + 13.4, b.y + 6.2)], 1.8, TEXT);
+        } else {
+            c.round(b, 5.0, Rgba(52, 52, 56, 255));
+        }
+        let w = c.text(d.t.desktop, 56.0, base, 13.5, Weight::Regular, Align::Left, DIM);
+        hits.push((Area::new(24.0, base - 18.0, w + 40.0, 27.0), SetupAct::Desktop));
+    }
+
+    let (x, y) = button.mid();
+    c.round(button, 14.0, if d.busy { Rgba(36, 36, 39, 255) } else if over(button) { Rgba(255, 58, 68, 255) } else { RED });
+    if d.busy {
+        spinner(c, x, y, 10.0, d.spin, TEXT);
+    } else {
+        let s = if d.remove { d.t.delete } else if d.again { d.t.update } else { d.t.install };
+        c.text(s, x, y + 6.0, 17.0, Weight::Medium, Align::Center, TEXT);
+        hits.push((button, SetupAct::Go));
+    }
+    hits
+}
