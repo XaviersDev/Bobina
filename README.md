@@ -16,7 +16,7 @@ Screen recorder with instant replay for Windows. Written in Rust. NVIDIA, AMD an
 - a recording goes on when the game changes the resolution
 - computer sound and microphone, together or on separate tracks
 - 11 languages
-- updates itself, the check can be turned off
+- updates itself when it starts, this can be turned off
 - an MP4 opens even if the computer went off in the middle
 
 ## Shortcuts

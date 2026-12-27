@@ -106,7 +106,7 @@ texts! {
     games: "Папки по играм", "Папки за іграми", "Folder per game", "Ordner je Spiel", "Carpeta por juego", "Pasta por jogo", "Dossier par jeu", "Cartella per gioco", "Folder dla każdej gry", "Mapp per spel", "Oyuna göre klasör";
     stats: "Статистика", "Статистика", "Statistics", "Statistik", "Estadísticas", "Estatísticas", "Statistiques", "Statistiche", "Statystyki", "Statistik", "İstatistikler";
     where_: "Место", "Місце", "Position", "Position", "Posición", "Posição", "Position", "Posizione", "Miejsce", "Plats", "Konum";
-    updates: "Проверять обновления", "Перевіряти оновлення", "Check for updates", "Nach Updates suchen", "Buscar actualizaciones", "Procurar atualizações", "Chercher les mises à jour", "Cerca aggiornamenti", "Szukaj aktualizacji", "Sök efter uppdateringar", "Güncellemeleri denetle";
+    updates: "Автообновление", "Автооновлення", "Automatic updates", "Automatische Updates", "Actualización automática", "Atualização automática", "Mises à jour automatiques", "Aggiornamenti automatici", "Automatyczne aktualizacje", "Automatiska uppdateringar", "Otomatik güncelleme";
     fresh: "Новая версия", "Нова версія", "New version", "Neue Version", "Nueva versión", "Nova versão", "Nouvelle version", "Nuova versione", "Nowa wersja", "Ny version", "Yeni sürüm";
     update: "Обновить", "Оновити", "Update", "Aktualisieren", "Actualizar", "Atualizar", "Mettre à jour", "Aggiorna", "Aktualizuj", "Uppdatera", "Güncelle";
     install: "Установить", "Встановити", "Install", "Installieren", "Instalar", "Instalar", "Installer", "Installa", "Zainstaluj", "Installera", "Yükle";

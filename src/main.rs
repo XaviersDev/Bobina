@@ -85,7 +85,10 @@ fn main() {
     update::clean();
     setup::refresh();
     tracing::info!("Bobina {}", env!("CARGO_PKG_VERSION"));
-    if let Err(e) = app::run(args.iter().any(|a| a == "--tray")) {
+    let has = |s: &str| args.iter().any(|a| a == s);
+    let show = if has("--tray") { 0 } else if has("--behind") { 1 } else { 2 };
+    // A version that was just put in place does not look for the next one to do the same.
+    if let Err(e) = app::run(show, !has("--updated")) {
         tracing::error!("{e}");
     }
 }

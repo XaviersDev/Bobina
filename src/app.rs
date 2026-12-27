@@ -50,8 +50,11 @@ const T_SAVED: usize = 6;
 const T_STATS: usize = 7;
 const T_UPDATE: usize = 8;
 
-/// The first look for a new version comes when the start is long over, the next ones daily.
-const FIRST_LOOK: u32 = 15_000;
+/// When to look for a new version after the start, until there is an answer: the network may not be there yet.
+/// From then on daily.
+const LOOKS: [u32; 4] = [2_000, 15_000, 60_000, 180_000];
+/// This long after the start a new version is put in place without asking.
+const SOON: Duration = Duration::from_secs(300);
 const DAY: u32 = 86_400_000;
 
 /// The sign of saving is shown for at least this long, or a short replay would leave no trace of it.
@@ -135,6 +138,13 @@ pub struct App {
     stats: Option<(Layer, Stats)>,
     cards: Vec<String>,
     fresh: Option<Update>,
+    /// The new version, once it is in place.
+    ready: Option<PathBuf>,
+    /// Whether new versions may be put in place right after the start, and whether that is going on.
+    auto: bool,
+    quiet: bool,
+    /// How often was looked for one since the start; past the end of the list once there was an answer.
+    looks: usize,
     /// Bottom of the statistics, where a notice in the same corner begins.
     below: i32,
     /// The last picture of the window, fading out.
@@ -642,17 +652,40 @@ impl App {
         let h = self.hwnd.0 as isize;
         std::thread::spawn(move || match update::look(update::REPO) {
             Ok(Some(u)) => post(h, WM_FRESH, Box::into_raw(Box::new(u)) as *mut _),
-            Ok(None) => {}
+            Ok(None) => post(h, WM_FRESH, std::ptr::null_mut()),
             Err(e) => tracing::info!("no answer about new versions: {e}"),
         });
     }
 
+    /// There is a new version. Right after the start nothing is lost by changing over at once.
+    fn found(&mut self, u: Update) {
+        tracing::info!("version {} is there", u.version);
+        self.st.fresh = Some(u.version.clone());
+        self.fresh = Some(u);
+        if self.auto && self.born.elapsed() < SOON && self.idle() {
+            self.quiet = true;
+            self.update();
+        }
+        self.redraw();
+    }
+
+    fn idle(&self) -> bool {
+        !self.st.recording && !self.st.busy && !self.st.saving
+    }
+
     fn update(&mut self) {
-        let Some(u) = self.fresh.clone().filter(|_| !self.st.updating && !self.st.recording && !self.st.busy) else { return };
+        if self.st.updating || !self.idle() {
+            return;
+        }
+        let h = self.hwnd.0 as isize;
+        // It may have been put in place during a recording and only waits to be started.
+        if let Some(exe) = self.ready.clone() {
+            return post(h, WM_PLACED, Box::into_raw(Box::new(Ok::<_, String>(exe))) as *mut _);
+        }
+        let Some(u) = self.fresh.clone() else { return };
         self.st.updating = true;
         self.redraw();
         self.timer();
-        let h = self.hwnd.0 as isize;
         std::thread::spawn(move || {
             let r = update::install(&u);
             post(h, WM_PLACED, Box::into_raw(Box::new(r)) as *mut _);
@@ -662,18 +695,30 @@ impl App {
     /// True if the new version was started and this one has to go.
     fn placed(&mut self, r: Result<PathBuf, String>) -> bool {
         self.st.updating = false;
+        self.redraw();
+        let quiet = std::mem::take(&mut self.quiet);
+        if let Ok(exe) = &r {
+            self.ready = Some(exe.clone());
+            if !self.idle() {
+                return false;
+            }
+        }
         let started = r.and_then(|exe| {
             let mut c = std::process::Command::new(exe);
             c.arg("--updated");
             if !self.visible() {
                 c.arg("--tray");
+            } else if unsafe { GetForegroundWindow() } != self.hwnd {
+                c.arg("--behind");
             }
             c.spawn().map_err(|e| e.to_string())
         });
         if let Err(e) = started {
             tracing::error!("update: {e}");
-            self.say(self.t.e_other, false);
-            files::open(&update::page());
+            if !quiet {
+                self.say(self.t.e_other, false);
+                files::open(&update::page());
+            }
             return false;
         }
         true
@@ -1516,7 +1561,8 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                     a.draw_stats();
                 }
                 T_UPDATE => {
-                    SetTimer(hwnd, T_UPDATE, DAY, None);
+                    a.looks += 1;
+                    SetTimer(hwnd, T_UPDATE, LOOKS.get(a.looks).copied().unwrap_or(DAY), None);
                     a.look_for_update();
                 }
                 T_KEYS if a.ui.key.is_none() => a.bind(),
@@ -1547,11 +1593,13 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             with(|a| a.let_go(wp.0 != 0));
         }
         WM_FRESH => {
-            let u = *Box::from_raw(lp.0 as *mut Update);
+            let u = (lp.0 != 0).then(|| *Box::from_raw(lp.0 as *mut Update));
             with(|a| {
-                a.st.fresh = Some(u.version.clone());
-                a.fresh = Some(u);
-                a.redraw();
+                a.looks = LOOKS.len();
+                SetTimer(hwnd, T_UPDATE, DAY, None);
+                if let Some(u) = u {
+                    a.found(u);
+                }
             });
         }
         WM_PLACED => {
@@ -1682,7 +1730,8 @@ unsafe extern "system" fn layer_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
     DefWindowProcW(hwnd, msg, wp, lp)
 }
 
-pub fn run(hidden: bool) -> windows::core::Result<()> {
+/// `show`: 0 not at all, 1 without coming to the front, 2 in front.
+pub fn run(show: u32, auto: bool) -> windows::core::Result<()> {
     unsafe {
         let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
         let inst = GetModuleHandleW(None)?;
@@ -1748,6 +1797,10 @@ pub fn run(hidden: bool) -> windows::core::Result<()> {
             stats: None,
             cards: Vec::new(),
             fresh: None,
+            ready: None,
+            auto,
+            quiet: false,
+            looks: 0,
             below: 0,
             fade: None,
             beat: 0,
@@ -1774,10 +1827,16 @@ pub fn run(hidden: bool) -> windows::core::Result<()> {
         }
         app.badges(false);
         app.sync_stats();
-        SetTimer(hwnd, T_UPDATE, FIRST_LOOK, None);
-        if !hidden {
-            let _ = ShowWindow(hwnd, SW_SHOW);
-            let _ = SetForegroundWindow(hwnd);
+        SetTimer(hwnd, T_UPDATE, LOOKS[0], None);
+        match show {
+            0 => {}
+            1 => {
+                let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            }
+            _ => {
+                let _ = ShowWindow(hwnd, SW_SHOW);
+                let _ = SetForegroundWindow(hwnd);
+            }
         }
         if back > 0 {
             app.say(app.t.recovered, false);
