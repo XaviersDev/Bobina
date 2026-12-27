@@ -153,40 +153,40 @@ TEXTS = {
 
 # What the comparison says. NVIDIA App: only GeForce in its requirements. OBS: 21600 s is the limit in its settings.
 # Xbox Game Bar: recording of the desktop is not offered, the longest clip is 10 minutes.
-# One percent: 80 MB for 1080p 60 in H.264, of 8 GB.
+# The share: 80 MB for 1080p 60 in H.264. That is 0.98 % of 8 GB, and one of 300 cells for 24 GB.
 MORE = {
-    "ru": dict(head="Запись экрана, которая берёт 1 % видеопамяти", lead="Мгновенный повтор, оверлей и FPS в игре. Проверено в GTA VI на карте с 8 ГБ. Написана на Rust, бесплатно.",
-               scale="Видеопамять карты на 8 ГБ", rest="остальное игре", yes="да", no="нет", hours="6 ч", rows=["Работает на AMD", "Длина повтора, до", "Оверлей в игре", "Запись рабочего стола", "Открытый код"],
+    "ru": dict(head="Запись экрана, которая берёт менее 1 % видеопамяти", lead="Мгновенный повтор, оверлей и FPS в игре. Проверено в GTA VI на карте с 8 ГБ. Написана на Rust, бесплатно.",
+               scale="Видеопамять карты на 24 ГБ", rest="остальное игре", yes="да", no="нет", hours="6 ч", rows=["Работает на AMD", "Длина повтора, до", "Оверлей в игре", "Запись рабочего стола", "Открытый код"],
                rust="Написана на Rust", why="Внутри нет ни Electron, ни браузера. Интерфейс рисуется без видеокарты, она достаётся игре."),
-    "uk": dict(head="Запис екрана, який бере 1 % відеопам'яті", lead="Миттєвий повтор, оверлей і FPS у грі. Перевірено в GTA VI на карті з 8 ГБ. Написано на Rust, безкоштовно.",
-               scale="Відеопам'ять карти на 8 ГБ", rest="решта для гри", yes="так", no="ні", hours="6 год", rows=["Працює на AMD", "Довжина повтору, до", "Оверлей у грі", "Запис робочого стола", "Відкритий код"],
+    "uk": dict(head="Запис екрана, який бере менше 1 % відеопам'яті", lead="Миттєвий повтор, оверлей і FPS у грі. Перевірено в GTA VI на карті з 8 ГБ. Написано на Rust, безкоштовно.",
+               scale="Відеопам'ять карти на 24 ГБ", rest="решта для гри", yes="так", no="ні", hours="6 год", rows=["Працює на AMD", "Довжина повтору, до", "Оверлей у грі", "Запис робочого стола", "Відкритий код"],
                rust="Написана на Rust", why="Усередині немає ні Electron, ні браузера. Інтерфейс малюється без відеокарти, вона дістається грі."),
-    "en": dict(head="Screen recording that takes 1% of video memory", lead="Instant replay, overlay and FPS in the game. Tested in GTA VI on an 8 GB card. Written in Rust, free.",
-               scale="Memory of an 8 GB graphics card", rest="the rest is for the game", yes="yes", no="no", hours="6 h", rows=["Works on AMD", "Replay, up to", "In-game overlay", "Desktop recording", "Open source"],
+    "en": dict(head="Screen recording that takes less than 1% of video memory", lead="Instant replay, overlay and FPS in the game. Tested in GTA VI on an 8 GB card. Written in Rust, free.",
+               scale="Memory of a 24 GB graphics card", rest="the rest is for the game", yes="yes", no="no", hours="6 h", rows=["Works on AMD", "Replay, up to", "In-game overlay", "Desktop recording", "Open source"],
                rust="Written in Rust", why="No Electron and no browser inside. The interface is drawn without the graphics card, which is left to the game."),
-    "de": dict(head="Bildschirmaufnahme mit 1 % des Videospeichers", lead="Sofort-Replay, Overlay und FPS im Spiel. Getestet in GTA VI auf einer Karte mit 8 GB. In Rust geschrieben, kostenlos.",
-               scale="Speicher einer Grafikkarte mit 8 GB", rest="der Rest gehört dem Spiel", yes="ja", no="nein", hours="6 Std.", rows=["Läuft mit AMD", "Replay, bis zu", "Overlay im Spiel", "Desktop-Aufnahme", "Quelloffen"],
+    "de": dict(head="Bildschirmaufnahme mit weniger als 1 % des Videospeichers", lead="Sofort-Replay, Overlay und FPS im Spiel. Getestet in GTA VI auf einer Karte mit 8 GB. In Rust geschrieben, kostenlos.",
+               scale="Speicher einer Grafikkarte mit 24 GB", rest="der Rest gehört dem Spiel", yes="ja", no="nein", hours="6 Std.", rows=["Läuft mit AMD", "Replay, bis zu", "Overlay im Spiel", "Desktop-Aufnahme", "Quelloffen"],
                rust="In Rust geschrieben", why="Kein Electron und kein Browser im Inneren. Die Oberfläche wird ohne Grafikkarte gezeichnet, die gehört dem Spiel."),
-    "es": dict(head="Graba la pantalla con el 1 % de la memoria de vídeo", lead="Repetición instantánea, overlay y FPS en el juego. Probado en GTA VI con una tarjeta de 8 GB. Escrito en Rust, gratis.",
-               scale="Memoria de una tarjeta de 8 GB", rest="el resto es para el juego", yes="sí", no="no", hours="6 h", rows=["Funciona con AMD", "Repetición, hasta", "Overlay en el juego", "Graba el escritorio", "Código abierto"],
+    "es": dict(head="Graba la pantalla con menos del 1 % de la memoria de vídeo", lead="Repetición instantánea, overlay y FPS en el juego. Probado en GTA VI con una tarjeta de 8 GB. Escrito en Rust, gratis.",
+               scale="Memoria de una tarjeta de 24 GB", rest="el resto es para el juego", yes="sí", no="no", hours="6 h", rows=["Funciona con AMD", "Repetición, hasta", "Overlay en el juego", "Graba el escritorio", "Código abierto"],
                rust="Escrito en Rust", why="Dentro no hay Electron ni navegador. La interfaz se dibuja sin la tarjeta gráfica, que queda para el juego."),
-    "pt": dict(head="Grava a tela com 1% da memória de vídeo", lead="Replay instantâneo, overlay e FPS no jogo. Testado no GTA VI em uma placa de 8 GB. Escrito em Rust, grátis.",
-               scale="Memória de uma placa de 8 GB", rest="o resto é do jogo", yes="sim", no="não", hours="6 h", rows=["Funciona com AMD", "Replay, até", "Overlay no jogo", "Grava a área de trabalho", "Código aberto"],
+    "pt": dict(head="Grava a tela com menos de 1% da memória de vídeo", lead="Replay instantâneo, overlay e FPS no jogo. Testado no GTA VI em uma placa de 8 GB. Escrito em Rust, grátis.",
+               scale="Memória de uma placa de 24 GB", rest="o resto é do jogo", yes="sim", no="não", hours="6 h", rows=["Funciona com AMD", "Replay, até", "Overlay no jogo", "Grava a área de trabalho", "Código aberto"],
                rust="Escrito em Rust", why="Sem Electron nem navegador por dentro. A interface é desenhada sem a placa de vídeo, que fica para o jogo."),
-    "fr": dict(head="Enregistrer l'écran avec 1 % de la mémoire vidéo", lead="Replay instantané, overlay et FPS en jeu. Testé dans GTA VI sur une carte de 8 Go. Écrit en Rust, gratuit.",
-               scale="Mémoire d'une carte de 8 Go", rest="le reste est pour le jeu", yes="oui", no="non", hours="6 h", rows=["Fonctionne sur AMD", "Replay, jusqu'à", "Overlay en jeu", "Capture du bureau", "Open source"],
+    "fr": dict(head="Enregistrer l'écran avec moins de 1 % de la mémoire vidéo", lead="Replay instantané, overlay et FPS en jeu. Testé dans GTA VI sur une carte de 8 Go. Écrit en Rust, gratuit.",
+               scale="Mémoire d'une carte de 24 Go", rest="le reste est pour le jeu", yes="oui", no="non", hours="6 h", rows=["Fonctionne sur AMD", "Replay, jusqu'à", "Overlay en jeu", "Capture du bureau", "Open source"],
                rust="Écrit en Rust", why="Ni Electron ni navigateur à l'intérieur. L'interface est dessinée sans la carte graphique, qui reste au jeu."),
-    "it": dict(head="Registra lo schermo con l'1% della memoria video", lead="Replay istantaneo, overlay e FPS nel gioco. Provato in GTA VI su una scheda da 8 GB. Scritto in Rust, gratis.",
-               scale="Memoria di una scheda da 8 GB", rest="il resto è per il gioco", yes="sì", no="no", hours="6 ore", rows=["Funziona su AMD", "Replay, fino a", "Overlay nel gioco", "Registra il desktop", "Open source"],
+    "it": dict(head="Registra lo schermo con meno dell'1% della memoria video", lead="Replay istantaneo, overlay e FPS nel gioco. Provato in GTA VI su una scheda da 8 GB. Scritto in Rust, gratis.",
+               scale="Memoria di una scheda da 24 GB", rest="il resto è per il gioco", yes="sì", no="no", hours="6 ore", rows=["Funziona su AMD", "Replay, fino a", "Overlay nel gioco", "Registra il desktop", "Open source"],
                rust="Scritto in Rust", why="Dentro non c'è né Electron né un browser. L'interfaccia è disegnata senza la scheda video, che resta al gioco."),
-    "pl": dict(head="Nagrywanie ekranu za 1% pamięci wideo", lead="Natychmiastowa powtórka, nakładka i FPS w grze. Sprawdzone w GTA VI na karcie 8 GB. Napisane w Rust, za darmo.",
-               scale="Pamięć karty 8 GB", rest="reszta dla gry", yes="tak", no="nie", hours="6 godz.", rows=["Działa na AMD", "Powtórka, do", "Nakładka w grze", "Nagrywanie pulpitu", "Otwarty kod"],
+    "pl": dict(head="Nagrywanie ekranu za mniej niż 1% pamięci wideo", lead="Natychmiastowa powtórka, nakładka i FPS w grze. Sprawdzone w GTA VI na karcie 8 GB. Napisane w Rust, za darmo.",
+               scale="Pamięć karty 24 GB", rest="reszta dla gry", yes="tak", no="nie", hours="6 godz.", rows=["Działa na AMD", "Powtórka, do", "Nakładka w grze", "Nagrywanie pulpitu", "Otwarty kod"],
                rust="Napisany w Rust", why="W środku nie ma Electrona ani przeglądarki. Interfejs jest rysowany bez karty graficznej, która zostaje dla gry."),
-    "sv": dict(head="Skärminspelning som tar 1 % av videominnet", lead="Direkt repris, overlay och FPS i spelet. Testad i GTA VI på ett kort med 8 GB. Skriven i Rust, gratis.",
-               scale="Minnet på ett kort med 8 GB", rest="resten är för spelet", yes="ja", no="nej", hours="6 tim", rows=["Fungerar på AMD", "Repris, upp till", "Overlay i spelet", "Spelar in skrivbordet", "Öppen källkod"],
+    "sv": dict(head="Skärminspelning som tar mindre än 1 % av videominnet", lead="Direkt repris, overlay och FPS i spelet. Testad i GTA VI på ett kort med 8 GB. Skriven i Rust, gratis.",
+               scale="Minnet på ett kort med 24 GB", rest="resten är för spelet", yes="ja", no="nej", hours="6 tim", rows=["Fungerar på AMD", "Repris, upp till", "Overlay i spelet", "Spelar in skrivbordet", "Öppen källkod"],
                rust="Skriven i Rust", why="Ingen Electron och ingen webbläsare inuti. Gränssnittet ritas utan grafikkortet, som lämnas åt spelet."),
-    "tr": dict(head="Ekran kartı belleğinin %1'iyle ekran kaydı", lead="Oyunda anında tekrar, overlay ve FPS. GTA VI'da 8 GB kartla denendi. Rust ile yazıldı, ücretsiz.",
-               scale="8 GB ekran kartının belleği", rest="kalanı oyuna", yes="evet", no="hayır", hours="6 sa", rows=["AMD'de çalışır", "Tekrar, en fazla", "Oyun içi overlay", "Masaüstü kaydı", "Açık kaynak"],
+    "tr": dict(head="Ekran kartı belleğinin %1'inden azıyla ekran kaydı", lead="Oyunda anında tekrar, overlay ve FPS. GTA VI'da 8 GB kartla denendi. Rust ile yazıldı, ücretsiz.",
+               scale="24 GB ekran kartının belleği", rest="kalanı oyuna", yes="evet", no="hayır", hours="6 sa", rows=["AMD'de çalışır", "Tekrar, en fazla", "Oyun içi overlay", "Masaüstü kaydı", "Açık kaynak"],
                rust="Rust ile yazıldı", why="İçinde Electron veya tarayıcı yok. Arayüz ekran kartı olmadan çizilir, kart oyuna kalır."),
 }
 for lang, more in MORE.items():
@@ -263,14 +263,14 @@ def page(n, lang):
 </header>
 <main>
 <section class="top">
-<h1>{e(t["head"])}</h1>
+<h1>{e(t["head"]).replace("1 %", "1&nbsp;%")}</h1>
 <p>{e(t["lead"])}</p>
 <a class="load" href="{FILE}">{e(t["load"])}</a>
 </section>
 <figure class="scale">
 <figcaption>{e(t["scale"])}</figcaption>
 <div><i></i></div>
-<p><b>Bobina 80 {a["mb"]}</b><span>{e(t["rest"])}</span></p>
+<p>{e(t["rest"])}</p>
 </figure>
 <picture><source media="(max-width:640px)" srcset="{up}img/{lang}-m.webp" width="800" height="900"><img class="scene" src="{up}img/{lang}.webp" width="1600" height="900" loading="lazy" alt="{e(t["scene"])}"></picture>
 <section class="versus">
