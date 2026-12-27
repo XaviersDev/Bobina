@@ -25,6 +25,7 @@ pub struct MfEncoder {
     pub header: Vec<u8>,
     /// Images the encoder has asked for.
     wanted: u32,
+    drained: bool,
     next: Option<IMFSample>,
     last: Option<IMFSample>,
     /// Images that were shown more than once: the encoder may still read them.
@@ -96,6 +97,9 @@ impl MfEncoder {
     unsafe fn open(gpu: &Gpu, a: &IMFActivate, mut config: EncoderConfig) -> Result<Self> {
         config.width &= !1;
         config.height &= !1;
+        if config.kept.as_ref().is_some_and(|k| k.deep) {
+            return Err(Error::CodecUnsupported(config.codec.label()));
+        }
         let (w, h) = (config.width, config.height);
         // The encoder works on the device from its own threads.
         let _ = gpu.context.cast::<ID3D11Multithread>()?.SetMultithreadProtected(true);
@@ -174,6 +178,7 @@ impl MfEncoder {
             converter,
             header: Vec::new(),
             wanted: 0,
+            drained: false,
             next: None,
             last: None,
             shown: VecDeque::new(),
@@ -207,16 +212,50 @@ impl MfEncoder {
 
     /// Takes over an image for the next call of `encode`.
     pub fn load(&mut self, image: &Image, out: &mut Vec<EncodedPacket>) -> Result<()> {
+        let (s, t) = self.free(out)?;
+        self.converter.convert(image, &t)?;
+        self.next = Some(s);
+        Ok(())
+    }
+
+    /// The same with a picture that is drawn in place.
+    pub fn fill(&mut self, draw: &mut dyn FnMut(&ID3D11Texture2D) -> Result<()>, out: &mut Vec<EncodedPacket>) -> Result<()> {
+        let (s, t) = self.free(out)?;
+        draw(&t)?;
+        self.next = Some(s);
+        Ok(())
+    }
+
+    /// Has everything encoded that was handed in. Another picture may follow.
+    pub fn drain(&mut self, out: &mut Vec<EncodedPacket>) -> Result<()> {
+        self.drained = false;
+        unsafe { self.mft.ProcessMessage(MFT_MESSAGE_COMMAND_DRAIN, 0)? };
+        let from = Instant::now();
+        while !self.drained {
+            if from.elapsed() > Duration::from_secs(3) {
+                return Err(Error::Driver("the encoder does not answer".into()));
+            }
+            self.collect(out)?;
+            std::thread::sleep(Duration::from_micros(300));
+        }
+        self.wanted = 0;
+        self.next = None;
+        self.last = None;
+        self.shown.clear();
+        unsafe { self.mft.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0)? };
+        Ok(())
+    }
+
+    fn free(&mut self, out: &mut Vec<EncodedPacket>) -> Result<(IMFSample, ID3D11Texture2D)> {
         unsafe {
             self.next = None;
             let s = self.surface(out)?;
             let buffer = s.GetBufferByIndex(0)?;
             let mut p = std::ptr::null_mut();
             buffer.cast::<IMFDXGIBuffer>()?.GetResource(&ID3D11Texture2D::IID, &mut p)?;
-            self.converter.convert(image, &ID3D11Texture2D::from_raw(p))?;
+            let t = ID3D11Texture2D::from_raw(p);
             buffer.SetCurrentLength(buffer.cast::<IMF2DBuffer>()?.GetContiguousLength()?)?;
-            self.next = Some(s);
-            Ok(())
+            Ok((s, t))
         }
     }
 
@@ -288,6 +327,7 @@ impl MfEncoder {
             match MF_EVENT_TYPE(unsafe { e.GetType()? } as i32) {
                 METransformNeedInput => self.wanted += 1,
                 METransformHaveOutput => self.take(out)?,
+                METransformDrainComplete => self.drained = true,
                 _ => {}
             }
         }

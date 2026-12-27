@@ -1,4 +1,4 @@
-mod aac;
+pub mod aac;
 mod mix;
 mod wasapi;
 

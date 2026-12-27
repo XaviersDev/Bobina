@@ -33,6 +33,10 @@ pub struct NvencEncoder {
 
 impl NvencEncoder {
     pub fn new(device: &ID3D11Device, context: &ID3D11DeviceContext, config: EncoderConfig) -> Result<Self> {
+        if let Some(k) = &config.kept {
+            let deep = k.deep;
+            return Self::open(device, context, config, deep);
+        }
         if config.codec != Codec::H264 {
             match Self::open(device, context, config.clone(), true) {
                 Err(e) => tracing::warn!("10 bits: {e}"),
@@ -106,6 +110,10 @@ impl NvencEncoder {
                 return Err(Error::CodecUnsupported(config.codec.label()));
             }
 
+            if deep && config.kept.is_some() && !ten_bits(&fn_list, &profile, encoder, config.codec) {
+                let _ = fn_list.nvEncDestroyEncoder.map(|f| f(encoder));
+                return Err(Error::CodecUnsupported(config.codec.label()));
+            }
             let deep = deep && ten_bits(&fn_list, &profile, encoder, config.codec);
             let gop_frames = config.fps.max(15);
             let mut encode_cfg = preset_cfg.presetCfg;
@@ -120,7 +128,7 @@ impl NvencEncoder {
             let bps = config.mbps.saturating_mul(1_000_000);
             encode_cfg.rcParams.maxBitRate = bps;
             encode_cfg.rcParams.vbvBufferSize = bps;
-            encode_cfg.rcParams.targetQuality = quality(config.codec, deep);
+            encode_cfg.rcParams.targetQuality = quality(config.codec, deep) - if config.kept.is_some() { 6 } else { 0 };
             if config.codec != Codec::Av1 {
                 // Colours are saved on first, and in the dark that shows as patches.
                 (encode_cfg.rcParams.cbQPIndexOffset, encode_cfg.rcParams.crQPIndexOffset) = (-6, -6);
@@ -129,7 +137,8 @@ impl NvencEncoder {
             // part of the latter that can be seen.
             let shade = Shade::new(device, context, config.codec, (config.input_width, config.input_height), (out_w, out_h), config.turn)
                 .map_err(|e| tracing::warn!("shade: {e}"))
-                .ok();
+                .ok()
+                .filter(|_| config.kept.is_none());
             if shade.is_some() {
                 encode_cfg.rcParams.qpMapMode = NV_ENC_QP_MAP_DELTA;
             }
@@ -159,6 +168,11 @@ impl NvencEncoder {
                     encode_cfg.encodeCodecConfig.bytes[..4].copy_from_slice(&level.to_le_bytes());
                     encode_cfg.encodeCodecConfig.bytes[4..8].copy_from_slice(&1u32.to_le_bytes());
                 }
+            }
+
+            if let Some(l) = config.kept.as_ref().and_then(|k| k.level) {
+                let at = if config.codec == Codec::H264 { 4 } else { 0 };
+                encode_cfg.encodeCodecConfig.bytes[at..at + 4].copy_from_slice(&l.to_le_bytes());
             }
 
             // Initialize encoder
@@ -332,6 +346,11 @@ impl NvencEncoder {
 
     pub fn sequence_params(&self) -> &[u8] {
         &self.sequence_params
+    }
+
+    /// The picture that is encoded next.
+    pub fn input(&self) -> &ID3D11Texture2D {
+        &self.input
     }
 
     /// Takes over an image. It is encoded by the next call of `encode`, and by all after it until another comes.

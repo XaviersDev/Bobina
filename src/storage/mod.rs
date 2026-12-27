@@ -1,5 +1,5 @@
 mod mkv;
-mod mp4;
+pub mod mp4;
 pub mod verify;
 
 pub use mp4::recover;
@@ -239,8 +239,20 @@ pub fn build_av1c_record(seq_header_obu: &[u8]) -> Vec<u8> {
     out
 }
 
+/// Whether there are 10 bits a colour.
+pub fn ten_bits(codec: Codec, header: &[u8]) -> bool {
+    match codec {
+        Codec::H264 => false,
+        Codec::Hevc => {
+            let sps = split_annex_b_nals(header).into_iter().find(|n| n.first().is_some_and(|b| b >> 1 & 63 == 33));
+            sps.and_then(|s| unescape(s).get(3).copied()).is_some_and(|b| b & 31 == 2)
+        }
+        Codec::Av1 => av1_shape(header).is_some_and(|s| s.2),
+    }
+}
+
 /// Removes the emulation prevention bytes of a NAL unit.
-fn unescape(nal: &[u8]) -> Vec<u8> {
+pub fn unescape(nal: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(nal.len());
     for (i, b) in nal.iter().enumerate() {
         if *b == 3 && i >= 2 && nal[i - 1] == 0 && nal[i - 2] == 0 {

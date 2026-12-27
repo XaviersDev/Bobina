@@ -205,6 +205,7 @@ impl Video {
                 height: h,
                 fps: cfg.fps,
                 mbps: cfg.mbps,
+                kept: None,
             },
         )?;
         tracing::info!("video {w}x{h} {} fps {} Mbps {}", cfg.fps, cfg.mbps, enc.config().codec.label());

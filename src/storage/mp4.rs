@@ -11,11 +11,11 @@ use std::path::{Path, PathBuf};
 const VIDEO_TIMESCALE: u32 = 90_000;
 const MOVIE_TIMESCALE: u32 = 1000;
 
-struct SampleEntry {
-    offset: u64,
-    size: u32,
-    duration: u32,
-    is_sync: bool,
+pub struct SampleEntry {
+    pub offset: u64,
+    pub size: u32,
+    pub duration: u32,
+    pub is_sync: bool,
 }
 
 struct AudioTrackState {
@@ -235,20 +235,12 @@ impl Mp4Muxer {
     }
 
     fn build_video_stsd(&self) -> Vec<u8> {
-        let (fourcc, config_box) = match self.config.codec {
-            Codec::H264 => {
-                let rec = build_avcc_record(&self.video_codec_config);
-                (b"avc1", make_box(b"avcC", &rec))
-            }
-            Codec::Hevc => {
-                let rec = build_hvcc_record(&self.video_codec_config);
-                (b"hvc1", make_box(b"hvcC", &rec))
-            }
-            Codec::Av1 => {
-                let rec = build_av1c_record(&self.video_codec_config);
-                (b"av01", make_box(b"av1C", &rec))
-            }
+        let fourcc = match self.config.codec {
+            Codec::H264 => b"avc1",
+            Codec::Hevc => b"hvc1",
+            Codec::Av1 => b"av01",
         };
+        let config_box = config_box(self.config.codec, &self.video_codec_config);
 
         let mut entry = Vec::with_capacity(128 + config_box.len());
         entry.extend_from_slice(&[0u8; 6]); // reserved
@@ -359,6 +351,112 @@ fn close_file(index: &Path) -> Result<PathBuf> {
     f.write_all(&(end - start).to_be_bytes())?;
     f.sync_all()?;
     Ok(path)
+}
+
+/// What a player has to know about the coding, from the parameter sets.
+pub fn config_box(codec: Codec, header: &[u8]) -> Vec<u8> {
+    match codec {
+        Codec::H264 => make_box(b"avcC", &build_avcc_record(header)),
+        Codec::Hevc => make_box(b"hvcC", &build_hvcc_record(header)),
+        Codec::Av1 => make_box(b"av1C", &build_av1c_record(header)),
+    }
+}
+
+/// Writes the start of a file. Returns where the box with the data begins; its length goes 8 bytes behind that.
+pub fn head(f: &mut File, codec: Codec) -> Result<u64> {
+    let ftyp = build_ftyp(codec);
+    f.write_all(&ftyp)?;
+    f.write_all(&[0, 0, 0, 1])?;
+    f.write_all(b"mdat")?;
+    f.write_all(&[0; 8])?;
+    Ok(ftyp.len() as u64)
+}
+
+/// A finished track for `build_index`.
+#[derive(Default)]
+pub struct OutTrack {
+    pub scale: u32,
+    pub entry: Vec<u8>,
+    pub name: String,
+    /// Width and height; nothing for sound.
+    pub side: (u32, u32),
+    pub samples: Vec<SampleEntry>,
+    /// How much later than decoded each sample is shown, if that is not at once.
+    pub later: Vec<u32>,
+    /// Where in the track the film begins, in its units.
+    pub from: i64,
+    /// How much later than the film the track begins, in its units.
+    pub late: u64,
+}
+
+pub fn build_index(tracks: &[OutTrack]) -> Vec<u8> {
+    let ms = |t: &OutTrack, v: u64| v * u64::from(MOVIE_TIMESCALE) / u64::from(t.scale.max(1));
+    let long = |t: &OutTrack| t.samples.iter().map(|s| u64::from(s.duration)).sum::<u64>();
+    let all = tracks.iter().map(|t| ms(t, long(t) + t.late)).max().unwrap_or(0);
+    let mut body = build_mvhd(all, tracks.len() as u32 + 1);
+    let mut traks = Vec::new();
+    for (n, t) in tracks.iter().enumerate() {
+        let sound = t.side == (0, 0);
+        let (length, late) = (ms(t, long(t)), ms(t, t.late));
+        let mut trak = build_tkhd(n as u32 + 1, length + late, t.side.0, t.side.1, sound, n < 2);
+        let mut edits = Vec::new();
+        if late > 0 {
+            edits.push((late, -1i64));
+        }
+        if late > 0 || t.from > 0 {
+            edits.push((length, t.from));
+        }
+        trak.extend(edit_list(&edits));
+        let mut stbl = Vec::new();
+        let mut stsd = 1u32.to_be_bytes().to_vec();
+        stsd.extend_from_slice(&t.entry);
+        stbl.extend(make_full_box(b"stsd", 0, 0, &stsd));
+        stbl.extend(build_stts(&t.samples, 1));
+        if !t.later.is_empty() {
+            stbl.extend(build_ctts(&t.later));
+        }
+        if !sound {
+            stbl.extend(build_stss(&t.samples));
+        }
+        stbl.extend(build_stsc_one_per_chunk());
+        stbl.extend(build_stsz(&t.samples));
+        stbl.extend(build_co64(&t.samples));
+        let mut minf = if sound { build_smhd() } else { build_vmhd() };
+        minf.extend(build_dinf());
+        minf.extend(make_box(b"stbl", &stbl));
+        let mut mdia = build_mdhd(t.scale, long(t));
+        mdia.extend(build_hdlr(if sound { b"soun" } else { b"vide" }, &t.name));
+        mdia.extend(make_box(b"minf", &minf));
+        trak.extend(make_box(b"mdia", &mdia));
+        traks.push(make_box(b"trak", &trak));
+    }
+    // The first track of sound goes last: see `build_moov`.
+    traks[1..].reverse();
+    traks.iter().for_each(|t| body.extend(t));
+    make_box(b"moov", &body)
+}
+
+/// The description of sound in two channels, 48 000 a second.
+pub fn audio_entry(config: &[u8]) -> Vec<u8> {
+    let c = AudioTrackConfig { sample_rate: 48_000, channels: 2, audio_specific_config: config.to_vec(), name: String::new() };
+    // Without the head of the table around it.
+    build_audio_stsd(2, &c)[16..].to_vec()
+}
+
+fn build_ctts(later: &[u32]) -> Vec<u8> {
+    let mut runs: Vec<(u32, u32)> = Vec::new();
+    for l in later {
+        match runs.last_mut() {
+            Some(r) if r.1 == *l => r.0 += 1,
+            _ => runs.push((1, *l)),
+        }
+    }
+    let mut p = (runs.len() as u32).to_be_bytes().to_vec();
+    for (n, l) in runs {
+        p.extend_from_slice(&n.to_be_bytes());
+        p.extend_from_slice(&l.to_be_bytes());
+    }
+    make_full_box(b"ctts", 0, 0, &p)
 }
 
 fn make_box(fourcc: &[u8; 4], payload: &[u8]) -> Vec<u8> {
@@ -587,9 +685,16 @@ fn build_edts(shift_ms: u64, duration_ms: u64) -> Vec<u8> {
     if shift_ms == 0 {
         return Vec::new();
     }
-    let mut p = Vec::with_capacity(44);
-    p.extend_from_slice(&2u32.to_be_bytes());
-    for (length, from) in [(shift_ms, -1i64), (duration_ms, 0)] {
+    edit_list(&[(shift_ms, -1), (duration_ms, 0)])
+}
+
+/// Each entry is how long something is shown, and from where; from -1 there is nothing.
+fn edit_list(list: &[(u64, i64)]) -> Vec<u8> {
+    if list.is_empty() {
+        return Vec::new();
+    }
+    let mut p = (list.len() as u32).to_be_bytes().to_vec();
+    for (length, from) in list {
         p.extend_from_slice(&length.to_be_bytes());
         p.extend_from_slice(&from.to_be_bytes());
         p.extend_from_slice(&0x0001_0000u32.to_be_bytes());

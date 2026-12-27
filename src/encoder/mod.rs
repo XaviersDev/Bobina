@@ -12,6 +12,7 @@ pub use detect::{cards, open_gpu, Card, Gpu, NVIDIA};
 use crate::capture::Image;
 use crate::error::{Error, Result};
 use crate::settings::Codec;
+use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
 
 #[derive(Debug, Clone)]
 pub struct EncoderConfig {
@@ -24,6 +25,16 @@ pub struct EncoderConfig {
     pub height: u32,
     pub fps: u32,
     pub mbps: u32,
+    pub kept: Option<Kept>,
+}
+
+/// For frames that will stand beside others that were coded before. They are made better than a recording, as they
+/// have been through this once.
+#[derive(Debug, Clone)]
+pub struct Kept {
+    /// 10 bits a colour.
+    pub deep: bool,
+    pub level: Option<u32>,
 }
 
 #[derive(Debug, Clone)]
@@ -59,6 +70,22 @@ impl Encoder {
         match self {
             Self::Nvenc(e) => e.load(image),
             Self::Mf(e) => e.load(image, out),
+        }
+    }
+
+    /// Has the encoder's own picture drawn by `draw`, in place of an image of the screen.
+    pub fn fill(&mut self, draw: &mut dyn FnMut(&ID3D11Texture2D) -> Result<()>, out: &mut Vec<EncodedPacket>) -> Result<()> {
+        match self {
+            Self::Nvenc(e) => draw(e.input()),
+            Self::Mf(e) => e.fill(draw, out),
+        }
+    }
+
+    /// Waits for all that is still with the encoder.
+    pub fn drain(&mut self, out: &mut Vec<EncodedPacket>) -> Result<()> {
+        match self {
+            Self::Nvenc(_) => Ok(()),
+            Self::Mf(e) => e.drain(out),
         }
     }
 

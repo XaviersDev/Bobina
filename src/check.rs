@@ -168,3 +168,51 @@ pub fn run(report: Option<PathBuf>) -> i32 {
     let _ = std::fs::remove_dir_all(dir);
     bad
 }
+
+/// Cuts a film in several ways into a folder and says how long it took: `--check-cut film folder`.
+pub fn cut(args: &[String]) -> i32 {
+    use crate::edit::{render::*, source::Source, write::*};
+    let (Some(film), Some(to)) = (args.first(), args.get(1).map(PathBuf::from)) else { return 1 };
+    let _ = std::fs::create_dir_all(&to);
+    if let Ok(f) = std::fs::File::create(to.join("cut.log")) {
+        let _ = tracing_subscriber::fmt().with_writer(std::sync::Mutex::new(f)).with_ansi(false).with_max_level(tracing::Level::DEBUG).try_init();
+    }
+    unsafe {
+        let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+    }
+    let mut out = String::new();
+    let mut run = || -> crate::error::Result<()> {
+        let t = Instant::now();
+        let s = Source::open(std::path::Path::new(film))?;
+        let _ = writeln!(out, "opened in {:?}: {} {}x{} {} fps, {} frames, mixed {}, sound {}", t.elapsed(), s.codec.label(), s.w, s.h, s.fps(), s.frames(), s.mixed(), s.sound.len());
+        let at = |sec: f64| s.frame_at(sec);
+        let n = s.frames();
+        let long = s.seconds(n);
+        let p = |a: usize, b: usize| Piece { src: 0, frames: a..b };
+        let mut pix = tiny_skia::Pixmap::new(400, 120).unwrap();
+        pix.fill(tiny_skia::Color::from_rgba8(255, 22, 34, 128));
+        let sheets = [Sheet { time: 1.3..1.9, x: 200, y: 100, pix }];
+        let jobs = [
+            ("cut 3 s", vec![p(at(5.35), at(8.42))], false),
+            ("two pieces", vec![p(at(5.35), at(6.8)), p(at(long / 2.0 + 0.4), at(long / 2.0 + 2.1))], false),
+            ("drawn", vec![p(at(5.35), at(8.42))], true),
+            ("all but the start", vec![p(at(1.5), n)], false),
+        ];
+        let films = [s];
+        for (name, pieces, drawn) in jobs {
+            let t = Instant::now();
+            let sheets = if drawn { &sheets[..] } else { &[] };
+            let mut m = Maker::new("", &films[0], sheets)?;
+            let ready = t.elapsed();
+            let over: Vec<_> = sheets.iter().map(|s| s.time.clone()).collect();
+            let file = to.join(format!("{name}.mp4"));
+            let r = write(&films, &pieces, &over, &file, Some(&mut m), &Progress::default());
+            let _ = writeln!(out, "{name}: {r:?} in {:?}, encoder ready in {ready:?}, {} KB, {pieces:?}", t.elapsed(), std::fs::metadata(&file).map_or(0, |m| m.len()) >> 10);
+        }
+        Ok(())
+    };
+    let r = run();
+    let _ = writeln!(out, "{r:?}");
+    let _ = std::fs::write(to.join("cut.txt"), out);
+    r.is_err() as i32
+}

@@ -6,6 +6,7 @@ mod capture;
 mod check;
 mod clock;
 mod encoder;
+mod edit;
 mod engine;
 mod error;
 mod files;
@@ -50,6 +51,9 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.first().is_some_and(|a| a == "--check") {
         std::process::exit(check::run(args.get(1).map(Into::into)));
+    }
+    if args.first().is_some_and(|a| a == "--check-cut") {
+        std::process::exit(check::cut(&args[1..]));
     }
     if args.first().is_some_and(|a| a == "--quit") {
         setup::quit();

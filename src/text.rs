@@ -118,6 +118,7 @@ texts! {
     e_screen: "Экран недоступен", "Екран недоступний", "Screen unavailable", "Bildschirm nicht verfügbar", "Pantalla no disponible", "Tela indisponível", "Écran indisponible", "Schermo non disponibile", "Ekran niedostępny", "Skärmen är otillgänglig", "Ekran kullanılamıyor";
     e_disk: "Мало места на диске", "Мало місця на диску", "Low disk space", "Zu wenig Speicherplatz", "Poco espacio en disco", "Pouco espaço em disco", "Espace disque insuffisant", "Poco spazio su disco", "Mało miejsca na dysku", "Lite diskutrymme", "Disk alanı az";
     e_write: "Не удалось записать файл", "Не вдалося записати файл", "Could not write the file", "Datei nicht geschrieben", "No se pudo guardar", "Falha ao gravar o arquivo", "Écriture impossible", "Impossibile salvare il file", "Nie udało się zapisać", "Kunde inte skriva filen", "Dosya yazılamadı";
+    e_read: "Файл не открывается", "Файл не відкривається", "Could not open the file", "Datei lässt sich nicht öffnen", "No se pudo abrir el archivo", "Não foi possível abrir o arquivo", "Impossible d'ouvrir le fichier", "Impossibile aprire il file", "Nie można otworzyć pliku", "Filen kunde inte öppnas", "Dosya açılamadı";
     e_other: "Не получилось", "Не вийшло", "Something went wrong", "Hat nicht geklappt", "Algo salió mal", "Algo deu errado", "Ça n'a pas marché", "Qualcosa è andato storto", "Coś poszło nie tak", "Något gick fel", "Bir sorun oluştu";
     sec: "сек", "с", "s", "s", "s", "s", "s", "s", "s", "s", "sn";
     min: "мин", "хв", "min", "min", "min", "min", "min", "min", "min", "min", "dk";
