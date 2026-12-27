@@ -12,7 +12,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 /// Memory of this process in MB, on the card and beside it, and processor time in ms.
-fn load(card: &Card) -> ([u64; 2], u64) {
+pub fn load(card: &Card) -> ([u64; 2], u64) {
     use windows::core::Interface;
     use windows::Win32::Foundation::FILETIME;
     use windows::Win32::Graphics::Dxgi::*;
@@ -248,6 +248,9 @@ pub fn desk(args: &[String]) -> i32 {
         let mut d = Desk::new("test".into(), open(1)?);
         let _ = writeln!(out, "read in {:?}", from.elapsed());
         d.k = 1.25;
+        let card = cards().into_iter().next();
+        let memory = || card.as_ref().map_or(0, |c| load(c).0[0]);
+        let _ = writeln!(out, "video memory at first: {} MB", memory());
         d.screen = Some(edit::play::Screen::new(HWND::default(), 0x8000));
         let mut fonts = Fonts::default();
         let mut shot = |d: &mut Desk, name: &str| {
@@ -342,8 +345,20 @@ pub fn desk(args: &[String]) -> i32 {
         d.jump(2.0);
         let (r, took) = saved(&cook, d.order(""), to.join("changed.mp4"));
         let _ = writeln!(out, "after one more cut: {} in {took:?}", r.is_ok());
+        d.jump(3.0);
+        still(&mut d, &mut out, "at last");
+        let _ = writeln!(out, "video memory of the open page: {} MB", memory());
+        d.sleep();
+        cook.rest();
+        std::thread::sleep(Duration::from_millis(1500));
+        let _ = writeln!(out, "video memory once it sleeps: {} MB", memory());
+        d.screen = Some(edit::play::Screen::new(HWND::default(), 0x8000));
+        d.jump(4.0);
+        still(&mut d, &mut out, "awake again");
         cook.close();
         d.rest();
+        std::thread::sleep(Duration::from_millis(1000));
+        let _ = writeln!(out, "video memory in the end: {} MB", memory());
         Ok(())
     };
     let r = run();

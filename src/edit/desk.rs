@@ -629,6 +629,12 @@ impl Desk {
         (self.drawn, self.signs, self.picture, self.grip, self.mouse) = (Vec::new(), HashMap::new(), None, None, None);
     }
 
+    /// The player goes, what is seen stays.
+    pub fn sleep(&mut self) {
+        self.playing = false;
+        (self.screen, self.ahead) = (None, None);
+    }
+
     /// Whether anything was changed since the film was opened.
     pub fn touched(&self) -> bool {
         !self.past.is_empty()

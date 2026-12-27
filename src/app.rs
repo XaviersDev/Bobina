@@ -55,6 +55,7 @@ const T_SAVED: usize = 6;
 const T_STATS: usize = 7;
 const T_UPDATE: usize = 8;
 const T_AHEAD: usize = 9;
+const T_AWAY: usize = 10;
 
 /// When to look for a new version after the start, until there is an answer: the network may not be there yet.
 /// From then on daily.
@@ -173,6 +174,8 @@ pub struct App {
     /// Tells the pages apart, and ends the work that is only for the last one.
     desks: u64,
     leave: Arc<AtomicBool>,
+    /// The page for cutting has let go of the card, because another program is in front.
+    asleep: bool,
     /// Pages that were left with something changed, by the film they began with.
     drafts: Vec<(PathBuf, Box<Desk>)>,
     /// Makes ahead what the film will need, and what it was told last.
@@ -1176,6 +1179,7 @@ impl App {
 
     fn begin(&mut self, mut d: Box<Desk>) {
         d.screen = Some(edit::play::Screen::new(self.hwnd, WM_PLAYER));
+        self.asleep = false;
         self.fade = None;
         self.ui.mouse = None;
         self.desk = Some(d);
@@ -1193,8 +1197,57 @@ impl App {
         self.timer();
     }
 
+    /// While a game is in front, the page for cutting takes no video memory. The picture that is seen stays.
+    fn doze(&mut self) {
+        let mut pid = 0;
+        unsafe {
+            let _ = KillTimer(self.hwnd, T_AWAY);
+            GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut pid));
+        }
+        let Some(d) = &mut self.desk else { return };
+        if self.asleep || pid == std::process::id() {
+            return;
+        }
+        if d.saving.is_some() {
+            return self.away();
+        }
+        d.sleep();
+        if let Some(c) = &self.cook {
+            c.rest();
+        }
+        (self.asleep, self.cooked) = (true, None);
+        tracing::info!("the page for cutting lets go of the card");
+        self.redraw();
+        self.timer();
+    }
+
+    fn wake(&mut self) {
+        unsafe {
+            let _ = KillTimer(self.hwnd, T_AWAY);
+        }
+        if !std::mem::take(&mut self.asleep) {
+            return;
+        }
+        if let Some(d) = &mut self.desk {
+            d.screen = Some(edit::play::Screen::new(self.hwnd, WM_PLAYER));
+            d.jump(d.at);
+        }
+        self.timer();
+    }
+
+    fn away(&self) {
+        if self.desk.is_some() && !self.asleep {
+            unsafe {
+                SetTimer(self.hwnd, T_AWAY, 2000, None);
+            }
+        }
+    }
+
     /// Whatever has changed is made ready a moment later.
     fn simmer(&mut self) {
+        if self.asleep {
+            return;
+        }
         let Some(d) = &self.desk else { return };
         let busy = d.gripped().is_some();
         if let Some(c) = &self.cook {
@@ -1214,7 +1267,7 @@ impl App {
         unsafe {
             let _ = KillTimer(self.hwnd, T_AHEAD);
         }
-        if let (Some(c), Some(d)) = (&self.cook, &self.desk) {
+        if let (Some(c), Some(d), false) = (&self.cook, &self.desk, self.asleep) {
             if d.saving.is_none() {
                 c.ahead(d.order(&self.set.gpu));
             }
@@ -1899,6 +1952,10 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             }
         }
         WM_ERASEBKGND => return LRESULT(1),
+        WM_ACTIVATE => {
+            with(|a| if wp.0 & 0xffff == 0 { a.away() } else { a.wake() });
+            done = false;
+        }
         WM_MOUSEMOVE => {
             with(|a| {
                 let (x, y) = xy(lp);
@@ -1908,6 +1965,9 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 }
                 let mut t = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
                 let _ = TrackMouseEvent(&mut t);
+                if a.asleep && GetForegroundWindow() == hwnd {
+                    a.wake();
+                }
                 if let Some(d) = &mut a.desk {
                     let before = d.mouse.and_then(|m| d.hit(m.0, m.1));
                     d.moved(p.0, p.1);
@@ -2068,6 +2128,7 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             with(|a| match wp.0 {
                 T_TICK => a.on_tick(),
                 T_AHEAD => a.ahead(),
+                T_AWAY => a.doze(),
                 T_NOTICE => {
                     let _ = KillTimer(hwnd, T_NOTICE);
                     a.note = None;
@@ -2380,6 +2441,7 @@ pub fn run(show: u32, auto: bool) -> windows::core::Result<()> {
             desk: None,
             desks: 0,
             leave: Arc::new(AtomicBool::new(false)),
+            asleep: false,
             drafts: Vec::new(),
             cook: None,
             cooked: None,

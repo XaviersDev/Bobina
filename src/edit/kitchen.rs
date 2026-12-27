@@ -279,6 +279,7 @@ type Told = Box<dyn FnOnce(Result<PathBuf>) + Send>;
 enum Job {
     Ahead(u64, Order),
     Save(Order, PathBuf, Arc<Progress>, Told),
+    Rest,
 }
 
 /// The thread that does it.
@@ -326,7 +327,7 @@ impl Default for Cook {
                         tell(r);
                     }
                     // Not to hold the card's memory for nothing.
-                    Err(RecvTimeoutError::Timeout) => k.maker = None,
+                    Ok(Job::Rest) | Err(RecvTimeoutError::Timeout) => k.maker = None,
                     Err(RecvTimeoutError::Disconnected) => break,
                 }
             }
@@ -346,6 +347,12 @@ impl Cook {
     pub fn ahead(&self, o: Order) {
         let n = self.turn.fetch_add(1, Ordering::Relaxed) + 1;
         self.send(Job::Ahead(n, o));
+    }
+
+    /// Lets go of the card until there is something to do again.
+    pub fn rest(&self) {
+        self.stop();
+        self.send(Job::Rest);
     }
 
     pub fn stop(&self) {

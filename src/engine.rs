@@ -293,7 +293,8 @@ fn run(cfg: &Settings, controls: Arc<Controls>, rx: Receiver<Cmd>, notify: &Noti
                 Ok(Cmd::Record(_)) => {}
                 Ok(Cmd::Stop) => {
                     if let Some(r) = recording.take() {
-                        tracing::info!("recording ends: {frames} frames, {skipped} skipped");
+                        let mine = crate::encoder::cards().into_iter().find(|c| crate::capture::display::luid_eq(c.luid, video.gpu.luid)).map_or(0, |c| crate::check::load(&c).0[0]);
+                        tracing::info!("recording ends: {frames} frames, {skipped} skipped, {mine} MB of video memory");
                         savers.push(thread::spawn(move || r.close()));
                         keep_awake(false);
                     }

@@ -5,7 +5,7 @@ use super::{enough, exclusive};
 use crate::stats::Stats;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use windows::Win32::UI::Magnification::{MagInitialize, MagSetFullscreenColorEffect, MagUninitialize, MAGCOLOREFFECT};
 use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 
@@ -63,7 +63,49 @@ struct Trial {
     /// Fresh images a second before it.
     before: f32,
     seen: Vec<f32>,
+    price: Price,
 }
+
+/// Watches what that way costs. It is worth a few images a second. But once the memory of the card is full it can hold
+/// the game up so much that only half of its images are left, and that lasts until the way is given up.
+struct Price {
+    /// Images a second of the game when it had its own way to the screen.
+    alone: f32,
+    /// The most there was on this way.
+    best: f32,
+    low: u32,
+    /// Not looked at again before this.
+    next: Instant,
+    pause: Duration,
+}
+
+impl Price {
+    fn new(alone: f32, now: Instant) -> Self {
+        // At first the game has to get used to it.
+        Self { alone, best: 0.0, low: 0, next: now + Duration::from_secs(5), pause: Duration::from_secs(30) }
+    }
+
+    /// Whether the game has become so slow that it should be seen how fast it is alone.
+    fn doubt(&mut self, shown: f32, now: Instant) -> bool {
+        if now < self.next {
+            return false;
+        }
+        self.best = self.best.max(shown);
+        self.low = if shown < self.alone.max(self.best) * 0.6 { self.low + 1 } else { 0 };
+        self.low >= 3
+    }
+
+    /// Whether alone it is so much faster that the way has to be given up. If not, it is slow by itself.
+    fn dear(&mut self, with: f32, alone: f32, now: Instant) -> bool {
+        (self.alone, self.best, self.low) = (alone, with, 0);
+        self.next = now + self.pause;
+        self.pause *= 2;
+        alone > with * 1.6
+    }
+}
+
+/// So long nothing goes through the compositor after that.
+const REST: Duration = Duration::from_secs(90);
 
 /// The program that was last found to need the way through the compositor.
 static NEEDS: AtomicU32 = AtomicU32::new(0);
@@ -78,10 +120,17 @@ fn watch(fps: u32, news: &News) {
     let mut stats = None;
     let pid = front();
     let known = needed() && !exclusive();
-    let mut trial = known.then(Through::new).flatten().map(|t| Trial { _through: t, pid, before: 0.0, seen: vec![0.0; 5] });
+    let mut rest = Instant::now();
+    let mut trial = None;
+    if known {
+        let alone = alone(&mut stats).unwrap_or(0.0);
+        trial = Through::new().map(|t| Trial { _through: t, pid, before: 0.0, seen: vec![0.0; 5], price: Price::new(alone, Instant::now()) });
+    }
     // A program for which it was of no use.
     let mut never = 0;
     let (mut short, mut away) = (0, 0);
+    // What the game showed at the last looks.
+    let mut paces: Vec<f32> = Vec::new();
     for n in 1u32.. {
         std::thread::sleep(STEP);
         if news.end.load(Ordering::Relaxed) {
@@ -116,6 +165,29 @@ fn watch(fps: u32, news: &News) {
             if t.seen.len() < 5 {
                 t.seen.extend(got);
             } else {
+                let shown = stats.get_or_insert_with(Stats::new).as_mut().and_then(|s| s.pace());
+                // The screen may change for other reasons than the game. The video tells it too, up to its own rate.
+                let shown = shown.map(|s| got.filter(|g| *g < fps as f32 * 0.9).map_or(s, |g| s.min(g)));
+                let Some(shown) = shown else { continue };
+                paces.push(shown);
+                if paces.len() > 3 {
+                    paces.remove(0);
+                }
+                if !t.price.doubt(shown, Instant::now()) {
+                    continue;
+                }
+                let with = paces.iter().sum::<f32>() / paces.len() as f32;
+                let mut t = trial.take().unwrap();
+                paces.clear();
+                drop(t._through);
+                let Some(free) = alone(&mut stats) else { continue };
+                if t.price.dear(with, free, Instant::now()) {
+                    tracing::info!("the compositor costs too much: {with:.0} images a second with it, {free:.0} without");
+                    rest = Instant::now() + REST;
+                } else if front() == t.pid && !exclusive() {
+                    tracing::info!("the game is slow by itself: {with:.0} images a second, {free:.0} without the compositor");
+                    trial = Through::new().map(|n| Trial { _through: n, ..t });
+                }
                 continue;
             }
             if t.seen.len() == 5 {
@@ -135,7 +207,7 @@ fn watch(fps: u32, news: &News) {
         let (Some(got), Some(shown)) = (got, shown) else { continue };
         short = if misses(got, shown, fps) { short + 1 } else { 0 };
         let pid = front();
-        if short < 2 || pid == never {
+        if short < 2 || pid == never || Instant::now() < rest {
             continue;
         }
         short = 0;
@@ -145,10 +217,20 @@ fn watch(fps: u32, news: &News) {
             news.leave.store(2, Ordering::Relaxed);
         }
         if !exclusive() {
-            trial = Through::new().map(|t| Trial { _through: t, pid, before: got, seen: Vec::new() });
+            trial = Through::new().map(|t| Trial { _through: t, pid, before: got, seen: Vec::new(), price: Price::new(shown, Instant::now()) });
             away = 0;
         }
     }
+}
+
+/// Images a second of the program in front while it has its own way to the screen.
+fn alone(stats: &mut Option<Option<Stats>>) -> Option<f32> {
+    let s = stats.get_or_insert_with(Stats::new).as_mut()?;
+    // The change itself does not count.
+    std::thread::sleep(STEP * 2);
+    s.pace();
+    std::thread::sleep(STEP * 3);
+    s.pace()
 }
 
 fn front() -> u32 {
@@ -214,5 +296,44 @@ mod tests {
         assert_eq!(fresh(Vec::new()), None);
         assert!(misses(40.0, 90.0, 120) && misses(40.0, 90.0, 60));
         assert!(!misses(40.0, 40.0, 120) && !misses(58.0, 90.0, 60) && !misses(84.0, 90.0, 120));
+    }
+}
+
+#[cfg(test)]
+mod price {
+    use super::*;
+
+    fn looks(p: &mut Price, from: Instant, sec: u64, shown: f32) -> bool {
+        (0..3).any(|n| p.doubt(shown, from + Duration::from_secs(sec + n)))
+    }
+
+    #[test]
+    fn a_game_that_is_held_up_gets_its_own_way_back() {
+        let t = Instant::now();
+        let mut p = Price::new(110.0, t);
+        // What the way costs as a rule.
+        assert!(!looks(&mut p, t, 6, 85.0));
+        assert!(looks(&mut p, t, 10, 48.0));
+        assert!(p.dear(48.0, 110.0, t));
+    }
+
+    #[test]
+    fn a_heavy_place_is_not_the_fault_of_the_way() {
+        let t = Instant::now();
+        let mut p = Price::new(110.0, t);
+        assert!(looks(&mut p, t, 6, 60.0));
+        assert!(!p.dear(60.0, 72.0, t + Duration::from_secs(9)));
+        // It is measured by that from now on, and not at once again.
+        assert!(!looks(&mut p, t, 20, 30.0));
+        assert!(!looks(&mut p, t, 60, 58.0));
+        assert!(looks(&mut p, t, 80, 30.0));
+    }
+
+    #[test]
+    fn a_single_slow_moment_does_not_count() {
+        let t = Instant::now();
+        let mut p = Price::new(100.0, t);
+        let at = |n| t + Duration::from_secs(n);
+        assert!(!p.doubt(40.0, at(6)) && !p.doubt(40.0, at(7)) && !p.doubt(80.0, at(8)) && !p.doubt(40.0, at(9)));
     }
 }
