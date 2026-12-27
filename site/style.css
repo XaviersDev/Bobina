@@ -25,11 +25,11 @@ h1 { font-weight: 500; font-size: clamp(34px, 6.7vw, 80px); line-height: 1.04; l
 .top p { color: #a0a1a6; font-size: 20px; margin: 22px 0 34px; max-width: 36em; text-wrap: pretty; }
 .load { display: inline-block; background: #ff1622; color: #fff; font-weight: 500; font-size: 19px; line-height: 1; padding: 19px 34px; border-radius: 99px; text-decoration: none; }
 .load:hover { background: #ff3a44; }
-/* 20 GB in 1120 cells. The 37 MB are two of them. */
-.scale { --n: 56; --g: 3px; --c: min(28px, (100vw - 36px) / var(--n)); width: calc(var(--c) * var(--n)); margin-left: calc(50% - var(--c) * var(--n) / 2); }
-@supports (width: round(down, 9px, 1px)) { .scale { --c: round(down, min(28px, (100vw - 36px) / var(--n)), var(--s, 1px)); } }
+/* 32 GB in 1768 cells. The 37 MB are two of them. */
+.scale { --n: 68; --g: 3px; --c: min(23px, (100vw - 36px) / var(--n)); width: calc(var(--c) * var(--n)); margin-left: calc(50% - var(--c) * var(--n) / 2); }
+@supports (width: round(down, 9px, 1px)) { .scale { --c: round(down, min(23px, (100vw - 36px) / var(--n)), var(--s, 1px)); } }
 .scale div, .scale i { background: #202023 linear-gradient(90deg, #0e0e10 var(--g), transparent 0) 0 0 / var(--c) var(--c); background-image: linear-gradient(90deg, #0e0e10 var(--g), transparent 0), linear-gradient(#0e0e10 var(--g), transparent 0); }
-.scale div { height: calc(var(--c) * 1120 / var(--n)); }
+.scale div { height: calc(var(--c) * 1768 / var(--n)); }
 .scale i { display: block; width: calc(var(--c) * 2); height: var(--c); background-color: #ff1622; }
 .scale p { color: #a0a1a6; margin-top: 18px; text-align: right; }
 .versus { margin: 112px 0; }
@@ -70,7 +70,7 @@ footer { display: flex; align-items: center; flex-wrap: wrap; gap: 20px 32px; pa
   body { padding: 0 18px; font-size: 16px; }
   .top { padding: 36px 0 44px; }
   h1 { font-size: clamp(32px, 10.6vw, 44px); hyphens: auto; }
-  .scale { --n: 28; --g: 2px; --s: .5px; }
+  .scale { --n: 34; --g: 2px; --s: .5px; }
   .versus { margin: 72px 0; }
   .scene { margin-top: 72px; }
   tr { display: grid; grid-template-columns: .85fr 1fr .9fr 1.05fr; column-gap: 8px; padding: 12px 0; border-top: 1px solid #232326; font-size: 14px; }
