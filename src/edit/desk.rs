@@ -1308,8 +1308,8 @@ impl Desk {
         let v = self.view();
         c.rect(v, Rgba(0, 0, 0, 255));
         if let Some(p) = &self.picture {
-            // A point more: the edges of the picture are rounded.
-            c.stamp(p, Area::new(v.x, v.y, v.w + 0.5, v.h + 0.5));
+            // While the window is pulled, the one in the new size is yet to come.
+            c.pull(p, v);
         }
         self.hits.push((v, Do::Shift(self.on)));
         let tall = v.h * c.k;

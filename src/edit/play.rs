@@ -73,6 +73,8 @@ struct Player {
     want: Option<f64>,
     /// The picture of the last jump has not been seen yet.
     waits: bool,
+    /// A picture came while it was still on its way.
+    early: bool,
     /// Since when it is there without a new picture.
     idle: Option<Instant>,
     _manager: IMFDXGIDeviceManager,
@@ -97,7 +99,7 @@ impl Player {
             let engine = f.CreateInstance(0, &at)?;
             engine.SetPreload(MF_MEDIA_ENGINE_PRELOAD_AUTOMATIC)?;
             engine.SetSource(&BSTR::from(film.to_string_lossy().as_ref()))?;
-            Ok(Self { engine, film: film.into(), to: 0.0, want: None, waits: true, idle: None, _manager: manager })
+            Ok(Self { engine, film: film.into(), to: 0.0, want: None, waits: true, early: false, idle: None, _manager: manager })
         }
     }
 
@@ -111,6 +113,7 @@ impl Player {
         unsafe {
             let ready = self.engine.GetReadyState() >= MF_MEDIA_ENGINE_READY_HAVE_METADATA.0 as u16;
             if self.want.is_some() && ready && !self.engine.IsSeeking().as_bool() {
+                self.early = false;
                 let _ = self.engine.SetCurrentTime(self.want.take().unwrap());
             }
         }
@@ -131,13 +134,17 @@ impl Player {
     fn fresh(&mut self) -> bool {
         let mut t = 0i64;
         if unsafe { (Interface::vtable(&self.engine).OnVideoStreamTick)(self.engine.as_raw(), &mut t) } != S_OK {
-            // At the very end, or if it is sent where it already is, nothing new comes.
             if !self.waits || !self.there() {
                 return false;
             }
-            if self.idle.get_or_insert_with(Instant::now).elapsed().as_millis() < 120 {
+            // Mostly the picture was there before the engine said that it had arrived. If none came at all, as at the
+            // very end or if it is sent where it already is, the one it has is taken after a while.
+            let long = if self.early { 0 } else { 120 };
+            if self.idle.get_or_insert_with(Instant::now).elapsed().as_millis() < long {
                 return false;
             }
+        } else if !self.there() {
+            self.early = true;
         }
         if self.there() {
             self.waits = false;

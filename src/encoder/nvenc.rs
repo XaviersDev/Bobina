@@ -634,7 +634,7 @@ fn quality(c: Codec, deep: bool) -> u8 {
     }
 }
 
-/// The lowest AV1 level whose high tier fits, or None if the main tier is enough.
+/// The lowest AV1 level whose high tier has some room left (at its very limit the driver refuses it), or None if the main tier is enough.
 fn av1_high_tier(w: u32, h: u32, fps: u32, bps: u32) -> Option<u32> {
     // Level number, luma samples of a picture, samples per second, Mbps of the main and the high tier.
     const LEVELS: [(u32, u64, u64, u32, u32); 8] = [
@@ -653,7 +653,7 @@ fn av1_high_tier(w: u32, h: u32, fps: u32, bps: u32) -> Option<u32> {
     if LEVELS.iter().find(fits)?.3 >= mbps {
         return None;
     }
-    LEVELS.iter().filter(fits).find(|l| l.4 >= mbps).map(|l| l.0)
+    LEVELS.iter().filter(fits).find(|l| l.4 > mbps).map(|l| l.0)
 }
 
 #[cfg(test)]
@@ -663,6 +663,7 @@ mod level_tests {
     #[test]
     fn high_bitrates_get_a_level_that_allows_them() {
         assert_eq!(av1_high_tier(1920, 1080, 60, 15_000_000), None);
+        assert_eq!(av1_high_tier(1280, 720, 60, 30_000_000), Some(9));
         assert_eq!(av1_high_tier(1920, 1080, 60, 45_000_000), Some(9));
         assert_eq!(av1_high_tier(1920, 1080, 60, 60_000_000), Some(12));
         assert_eq!(av1_high_tier(3840, 2160, 60, 225_000_000), Some(14));

@@ -330,6 +330,26 @@ impl<'a> Canvas<'a> {
         self.pix.fill_path(&path, &p, FillRule::Winding, t, m.as_ref());
     }
 
+    /// Fills the area with a picture that may have another size.
+    pub fn pull(&mut self, img: &Pixmap, a: Area) {
+        let (x0, y0) = ((a.x * self.k).round() as i32, (a.y * self.k).round() as i32);
+        let (w, h) = ((a.right() * self.k).round() as i32 - x0, (a.bottom() * self.k).round() as i32 - y0);
+        let (iw, ih) = (img.width() as i32, img.height() as i32);
+        // Only what is off by more than the rounding of its edges.
+        if (iw - w).abs() <= 1 && (ih - h).abs() <= 1 {
+            return self.stamp(img, a);
+        }
+        let (pw, ph) = (self.pix.width() as i32, self.pix.height() as i32);
+        let from: Vec<(usize, usize)> = (x0.max(0)..(x0 + w).min(pw)).map(|x| (x as usize * 4, ((x - x0) * iw / w) as usize * 4)).collect();
+        let (src, dst) = (img.data(), self.pix.data_mut());
+        for y in y0.max(0)..(y0 + h).min(ph) {
+            let (a, b) = ((y * pw) as usize * 4, (((y - y0) * ih / h) * iw) as usize * 4);
+            for (to, at) in &from {
+                dst[a + to..a + to + 4].copy_from_slice(&src[b + at..b + at + 4]);
+            }
+        }
+    }
+
     /// Puts a picture point for point on its place, as much of it as lies within `a`.
     pub fn stamp(&mut self, img: &Pixmap, a: Area) {
         let (x0, y0) = ((a.x * self.k).round() as i32, (a.y * self.k).round() as i32);
