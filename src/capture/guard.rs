@@ -1,7 +1,7 @@
 //! Watches from the side whether all that a game shows arrives in the capture.
 
 use super::display::{find_display, DisplayInfo};
-use super::{enough, exclusive, tone};
+use super::{enough, exclusive};
 use crate::stats::Stats;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
@@ -144,7 +144,7 @@ fn watch(fps: u32, news: &News) {
             *news.light.lock().unwrap() = None;
             news.leave.store(2, Ordering::Relaxed);
         }
-        if !exclusive() && !find_display("").is_ok_and(|i| tone::hdr_screen(&i)) {
+        if !exclusive() {
             trial = Through::new().map(|t| Trial { _through: t, pid, before: got, seen: Vec::new() });
             away = 0;
         }
@@ -161,7 +161,7 @@ fn front() -> u32 {
 ///
 /// Images that DLSS puts in between go from the graphics card straight to the screen, and no way of capturing
 /// sees them. A colour effect over the whole screen can only be drawn by the compositor, so then they all come by
-/// there. The effect itself is too weak to change a single shade.
+/// there. The effect itself is too weak to change a single shade, and leaves the brightness of an HDR image alone.
 struct Through;
 
 /// Whether that is so now. The game shows nothing by itself then, as far as Windows counts.
