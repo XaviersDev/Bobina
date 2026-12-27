@@ -16,8 +16,8 @@ pub struct News {
     pub sizes: Mutex<Vec<u32>>,
     /// The capture has to be opened anew: 1 the best way there is, 2 with Desktop Duplication from now on.
     pub leave: AtomicU32,
-    /// What Graphics Capture is used on, if it is.
-    pub light: Mutex<Option<DisplayInfo>>,
+    /// What Graphics Capture is used on, if it is, and whether that was for the way through the compositor.
+    pub light: Mutex<Option<(DisplayInfo, bool)>>,
     end: AtomicBool,
 }
 
@@ -66,8 +66,8 @@ struct Trial {
     price: Price,
 }
 
-/// Watches what that way costs. It is worth a few images a second. But once the memory of the card is full it can hold
-/// the game up so much that only half of its images are left, and that lasts until the way is given up.
+/// Watches what that way costs. As a rule it is as good as nothing. Should it ever hold a game up by more than half, it
+/// is given up for a while.
 struct Price {
     /// Images a second of the game when it had its own way to the screen.
     alone: f32,
@@ -82,7 +82,7 @@ struct Price {
 impl Price {
     fn new(alone: f32, now: Instant) -> Self {
         // At first the game has to get used to it.
-        Self { alone, best: 0.0, low: 0, next: now + Duration::from_secs(5), pause: Duration::from_secs(30) }
+        Self { alone, best: 0.0, low: 0, next: now + Duration::from_secs(5), pause: Duration::from_secs(60) }
     }
 
     /// Whether the game has become so slow that it should be seen how fast it is alone.
@@ -91,7 +91,7 @@ impl Price {
             return false;
         }
         self.best = self.best.max(shown);
-        self.low = if shown < self.alone.max(self.best) * 0.6 { self.low + 1 } else { 0 };
+        self.low = if shown < self.alone.max(self.best) * 0.5 { self.low + 1 } else { 0 };
         self.low >= 3
     }
 
@@ -109,6 +109,8 @@ const REST: Duration = Duration::from_secs(90);
 
 /// The program that was last found to need the way through the compositor.
 static NEEDS: AtomicU32 = AtomicU32::new(0);
+/// Images a second it showed without that.
+static ALONE: AtomicU32 = AtomicU32::new(0);
 
 /// Whether that is the one in front.
 pub fn needed() -> bool {
@@ -123,11 +125,11 @@ fn watch(fps: u32, news: &News) {
     let mut rest = Instant::now();
     let mut trial = None;
     if known {
-        let alone = alone(&mut stats).unwrap_or(0.0);
+        let alone = f32::from_bits(ALONE.load(Ordering::Relaxed));
         trial = Through::new().map(|t| Trial { _through: t, pid, before: 0.0, seen: vec![0.0; 5], price: Price::new(alone, Instant::now()) });
     }
     // A program for which it was of no use.
-    let mut never = 0;
+    let mut never = (0, Instant::now());
     let (mut short, mut away) = (0, 0);
     // What the game showed at the last looks.
     let mut paces: Vec<f32> = Vec::new();
@@ -138,8 +140,8 @@ fn watch(fps: u32, news: &News) {
         }
         // Graphics Capture falls silent instead of failing.
         let light = news.light.lock().unwrap().clone();
-        if let Some(was) = &light {
-            let same = |i: DisplayInfo| i.width == was.width && i.height == was.height && i.hmonitor == was.hmonitor && enough(&i, fps);
+        if let Some((was, through)) = &light {
+            let same = |i: DisplayInfo| i.width == was.width && i.height == was.height && i.hmonitor == was.hmonitor && (*through || enough(&i, fps));
             if exclusive() || n % 10 == 0 && !find_display(&was.device_name).is_ok_and(same) {
                 *news.light.lock().unwrap() = None;
                 news.leave.fetch_max(1, Ordering::Relaxed);
@@ -165,10 +167,7 @@ fn watch(fps: u32, news: &News) {
             if t.seen.len() < 5 {
                 t.seen.extend(got);
             } else {
-                let shown = stats.get_or_insert_with(Stats::new).as_mut().and_then(|s| s.pace());
-                // The screen may change for other reasons than the game. The video tells it too, up to its own rate.
-                let shown = shown.map(|s| got.filter(|g| *g < fps as f32 * 0.9).map_or(s, |g| s.min(g)));
-                let Some(shown) = shown else { continue };
+                let Some(shown) = stats.get_or_insert_with(Stats::new).as_mut().and_then(|s| s.pace()) else { continue };
                 paces.push(shown);
                 if paces.len() > 3 {
                     paces.remove(0);
@@ -193,11 +192,13 @@ fn watch(fps: u32, news: &News) {
             if t.seen.len() == 5 {
                 let after = t.seen[1..].iter().sum::<f32>() / 4.0;
                 tracing::info!("{:.0} images a second before, {after:.0} now", t.before);
-                if after < t.before * 1.15 {
-                    never = t.pid;
+                // It costs nothing, so a little is enough.
+                if after < t.before * 1.05 {
+                    never = (t.pid, Instant::now() + REST);
                     trial = None;
                 } else {
                     NEEDS.store(t.pid, Ordering::Relaxed);
+                    ALONE.store(t.price.alone.to_bits(), Ordering::Relaxed);
                 }
             }
             continue;
@@ -207,15 +208,12 @@ fn watch(fps: u32, news: &News) {
         let (Some(got), Some(shown)) = (got, shown) else { continue };
         short = if misses(got, shown, fps) { short + 1 } else { 0 };
         let pid = front();
-        if short < 2 || pid == never || Instant::now() < rest {
+        if short < 2 || pid == never.0 && Instant::now() < never.1 || Instant::now() < rest {
             continue;
         }
         short = 0;
         tracing::info!("{got:.0} images a second of {shown:.0}");
-        if light.is_some() {
-            *news.light.lock().unwrap() = None;
-            news.leave.store(2, Ordering::Relaxed);
-        }
+        // The capture sees by itself that the way has changed.
         if !exclusive() {
             trial = Through::new().map(|t| Trial { _through: t, pid, before: got, seen: Vec::new(), price: Price::new(shown, Instant::now()) });
             away = 0;
@@ -321,12 +319,12 @@ mod price {
     fn a_heavy_place_is_not_the_fault_of_the_way() {
         let t = Instant::now();
         let mut p = Price::new(110.0, t);
-        assert!(looks(&mut p, t, 6, 60.0));
-        assert!(!p.dear(60.0, 72.0, t + Duration::from_secs(9)));
+        assert!(looks(&mut p, t, 6, 54.0));
+        assert!(!p.dear(54.0, 72.0, t + Duration::from_secs(9)));
         // It is measured by that from now on, and not at once again.
         assert!(!looks(&mut p, t, 20, 30.0));
-        assert!(!looks(&mut p, t, 60, 58.0));
-        assert!(looks(&mut p, t, 80, 30.0));
+        assert!(!looks(&mut p, t, 80, 58.0));
+        assert!(looks(&mut p, t, 90, 30.0));
     }
 
     #[test]

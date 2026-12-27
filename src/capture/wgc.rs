@@ -1,5 +1,6 @@
 use super::display::DisplayInfo;
-use super::{Image, Take};
+use super::tone::{self, Tone};
+use super::{texture, Image, Take};
 use crate::error::{Error, Result};
 use std::sync::Arc;
 use windows::core::Interface;
@@ -7,7 +8,7 @@ use windows::Foundation::{TimeSpan, TypedEventHandler};
 use windows::Graphics::Capture::{Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession};
 use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
 use windows::Graphics::DirectX::DirectXPixelFormat;
-use windows::Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11Texture2D};
+use windows::Win32::Graphics::Direct3D11::{ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D};
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::System::Threading::{CreateEventW, SetEvent};
@@ -17,6 +18,8 @@ use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_MULTITHREADED};
 
 /// How many images wait at a time. One is the least there can be, and each takes a whole screen of video memory.
 pub const POOL: i32 = 1;
+/// Through the compositor the images come unevenly, and one alone would often be on its way when the next one comes.
+pub const POOL_THROUGH: i32 = 3;
 
 /// Set by Windows whenever an image has come.
 struct Bell(HANDLE);
@@ -37,12 +40,16 @@ pub struct Wgc {
     session: GraphicsCaptureSession,
     bell: Arc<Bell>,
     pointer: bool,
+    /// Only on an HDR screen: the image in ordinary colours.
+    tone: Option<(Tone, ID3D11Texture2D)>,
+    /// Whether images are fetched one by one as they come.
+    pub single: bool,
     pub w: u32,
     pub h: u32,
 }
 
 impl Wgc {
-    pub fn open(info: &DisplayInfo, device: &ID3D11Device, pointer: bool, fps: u32, images: i32) -> Result<Self> {
+    pub fn open(info: &DisplayInfo, device: &ID3D11Device, context: &ID3D11DeviceContext, pointer: bool, fps: u32, images: i32) -> Result<Self> {
         unsafe {
             let _ = RoInitialize(RO_INIT_MULTITHREADED);
             let dxgi: IDXGIDevice = device.cast()?;
@@ -50,9 +57,17 @@ impl Wgc {
             let interop = windows::core::factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?;
             let item: GraphicsCaptureItem = interop.CreateForMonitor(info.monitor())?;
             let size = item.Size()?;
+            let (w, h) = (size.Width.max(1) as u32, size.Height.max(1) as u32);
+            let tone = if tone::hdr_screen(info) {
+                let plain = texture(device, w, h, 0)?;
+                Some((Tone::new(device, context, &plain, tone::white(&info.device_name))?, plain))
+            } else {
+                None
+            };
+            let format = if tone.is_some() { DirectXPixelFormat::R16G16B16A16Float } else { DirectXPixelFormat::B8G8R8A8UIntNormalized };
             let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(
                 &rt,
-                DirectXPixelFormat::B8G8R8A8UIntNormalized,
+                format,
                 images,
                 size,
             )?;
@@ -72,8 +87,7 @@ impl Wgc {
                 Ok(())
             }))?;
             session.StartCapture()?;
-            let (w, h) = (size.Width.max(1) as u32, size.Height.max(1) as u32);
-            Ok(Self { pool, session, bell, pointer, w, h })
+            Ok(Self { pool, session, bell, pointer, tone, single: images == 1, w, h })
         }
     }
 
@@ -102,7 +116,14 @@ impl Wgc {
         // The pool reuses its textures: the frame goes back only after the image is taken.
         let access: IDirect3DDxgiInterfaceAccess = f.Surface()?.cast()?;
         let texture = unsafe { access.GetInterface::<ID3D11Texture2D>()? };
-        let r = take(&Image { texture: &texture, pointer: None, w: self.w, h: self.h, turn: 1 });
+        let image = match &mut self.tone {
+            Some((tone, plain)) => {
+                tone.draw(&texture)?;
+                &*plain
+            }
+            None => &texture,
+        };
+        let r = take(&Image { texture: image, pointer: None, w: self.w, h: self.h, turn: 1 });
         let _ = f.Close();
         r.map(|()| true)
     }

@@ -40,6 +40,8 @@ struct Live {
     way: Way,
     /// Only on laptops where the screen hangs on the other graphics chip.
     bridge: Option<Bridge>,
+    /// Whether everything on the screen went through the compositor when it was opened.
+    through: bool,
 }
 
 /// The image of one screen, as textures on the encoder's device.
@@ -47,6 +49,9 @@ struct Live {
 /// There are two ways to it. Graphics Capture gets by with one image in video memory where Desktop
 /// Duplication holds three, but it knows neither HDR nor games that go past the desktop, and it is only
 /// sure to give every second refresh of the screen.
+///
+/// Where everything is led through the compositor (see `guard`), only Graphics Capture will do: Desktop Duplication
+/// then holds up the game, whose frame rate falls by half even if nothing is done with the images.
 ///
 /// A game that changes the resolution, a UAC prompt or a locked session take the image away for a while.
 /// It is then reopened here, whatever size it comes back with; the caller only sees that nothing is new.
@@ -102,8 +107,7 @@ impl Screen {
             name: name.to_string(),
             live: None,
             fps,
-            // What goes through the compositor comes too unevenly for a single image in store.
-            no_wgc: guard::needed(),
+            no_wgc: false,
             no_dup: false,
             retry: Instant::now(),
             guard: Guard::new(fps),
@@ -124,7 +128,7 @@ impl Screen {
     pub fn forced(gpu: &Gpu, fps: u32, images: i32) -> Result<Self> {
         let info = find_display("")?;
         let way = if images > 0 {
-            Way::Wgc(wgc::Wgc::open(&info, &gpu.device, false, fps, images)?)
+            Way::Wgc(wgc::Wgc::open(&info, &gpu.device, &gpu.context, false, fps, images)?)
         } else {
             Way::Dup(dxgi::Duplication::open(&info, &gpu.device, &gpu.context)?)
         };
@@ -132,7 +136,7 @@ impl Screen {
             Way::Dup(d) => (d.w, d.h, d.turn),
             Way::Wgc(g) => (g.w, g.h, 1),
         };
-        Ok(Self { name: String::new(), live: Some(Live { way, bridge: None }), fps, no_wgc: true, no_dup: false, retry: Instant::now(), guard: Guard::new(0), w, h, turn })
+        Ok(Self { name: String::new(), live: Some(Live { way, bridge: None, through: guard::THROUGH.load(Ordering::Relaxed) }), fps, no_wgc: true, no_dup: false, retry: Instant::now(), guard: Guard::new(0), w, h, turn })
     }
 
     /// Whether Graphics Capture does as well here as Desktop Duplication, for less memory.
@@ -148,8 +152,9 @@ impl Screen {
         let (device, context) =
             if same { (gpu.device.clone(), gpu.context.clone()) } else { make_device(&info)? };
         let mut way = None;
-        if self.light(&info, gpu) {
-            match wgc::Wgc::open(&info, &device, pointer, self.fps, wgc::POOL) {
+        let through = guard::THROUGH.load(Ordering::Relaxed);
+        if self.light(&info, gpu) || through && !self.no_wgc {
+            match wgc::Wgc::open(&info, &device, &context, pointer, self.fps, if through { wgc::POOL_THROUGH } else { wgc::POOL }) {
                 Ok(g) => way = Some(Way::Wgc(g)),
                 Err(e) if self.no_dup => return Err(e),
                 Err(e) => {
@@ -171,11 +176,15 @@ impl Screen {
         } else {
             Some(Bridge::new(&device, context, &gpu.device, gpu.context.clone(), w, h)?)
         };
-        let kind = if matches!(way, Way::Wgc(_)) { "graphics capture" } else { "duplication" };
+        let kind = match (&way, through) {
+            (Way::Wgc(_), true) => "graphics capture through the compositor",
+            (Way::Wgc(_), false) => "graphics capture",
+            _ => "duplication",
+        };
         tracing::info!("screen {} {w}x{h} turn {turn} same card {same}, {kind}", info.device_name);
         (self.w, self.h, self.turn) = (w, h, turn);
-        *self.guard.0.light.lock().unwrap() = (matches!(way, Way::Wgc(_)) && !self.no_dup).then_some(info);
-        self.live = Some(Live { way, bridge });
+        *self.guard.0.light.lock().unwrap() = (matches!(way, Way::Wgc(_)) && !self.no_dup).then_some((info, through));
+        self.live = Some(Live { way, bridge, through });
         Ok(())
     }
 
@@ -190,7 +199,7 @@ impl Screen {
     /// Signalled when an image has come, if this can be told.
     pub fn arrived(&self) -> Option<HANDLE> {
         match &self.live {
-            Some(Live { way: Way::Wgc(g), .. }) => Some(g.arrived()),
+            Some(Live { way: Way::Wgc(g), .. }) if g.single => Some(g.arrived()),
             _ => None,
         }
     }
@@ -202,6 +211,10 @@ impl Screen {
             tracing::info!("capture anew: {leave}");
             self.no_wgc |= leave == 2;
             self.live = None;
+        }
+        if self.live.as_ref().is_some_and(|l| l.through != guard::THROUGH.load(Ordering::Relaxed)) {
+            self.live = None;
+            self.retry = Instant::now();
         }
         let Some(l) = &mut self.live else {
             if Instant::now() >= self.retry {
