@@ -233,7 +233,7 @@ fn alone(stats: &mut Option<Option<Stats>>) -> Option<f32> {
     s.pace()
 }
 
-fn front() -> u32 {
+pub fn front() -> u32 {
     let mut pid = 0;
     unsafe { GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut pid)) };
     pid
@@ -244,7 +244,7 @@ fn front() -> u32 {
 /// Images that DLSS puts in between go from the graphics card straight to the screen, and no way of capturing
 /// sees them. A colour effect over the whole screen can only be drawn by the compositor, so then they all come by
 /// there. The effect itself is too weak to change a single shade, and leaves the brightness of an HDR image alone.
-struct Through;
+pub struct Through;
 
 /// Whether that is so now. The game shows nothing by itself then, as far as Windows counts.
 pub static THROUGH: AtomicBool = AtomicBool::new(false);
@@ -259,7 +259,7 @@ fn effect(red: f32) -> bool {
 }
 
 impl Through {
-    fn new() -> Option<Self> {
+    pub fn new() -> Option<Self> {
         if !unsafe { MagInitialize() }.as_bool() {
             return None;
         }

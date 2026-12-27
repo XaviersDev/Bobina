@@ -119,6 +119,22 @@ impl Screen {
         Ok(s)
     }
 
+    /// Only for measuring: Graphics Capture with so many images in store, or with 0 Desktop Duplication, and nobody
+    /// who watches over it.
+    pub fn forced(gpu: &Gpu, fps: u32, images: i32) -> Result<Self> {
+        let info = find_display("")?;
+        let way = if images > 0 {
+            Way::Wgc(wgc::Wgc::open(&info, &gpu.device, false, fps, images)?)
+        } else {
+            Way::Dup(dxgi::Duplication::open(&info, &gpu.device, &gpu.context)?)
+        };
+        let (w, h, turn) = match &way {
+            Way::Dup(d) => (d.w, d.h, d.turn),
+            Way::Wgc(g) => (g.w, g.h, 1),
+        };
+        Ok(Self { name: String::new(), live: Some(Live { way, bridge: None }), fps, no_wgc: true, no_dup: false, retry: Instant::now(), guard: Guard::new(0), w, h, turn })
+    }
+
     /// Whether Graphics Capture does as well here as Desktop Duplication, for less memory.
     fn light(&self, info: &DisplayInfo, gpu: &Gpu) -> bool {
         self.no_dup || !self.no_wgc && gpu.vendor == NVIDIA && luid_eq(info.adapter_luid, gpu.luid) && enough(info, self.fps)
@@ -133,7 +149,7 @@ impl Screen {
             if same { (gpu.device.clone(), gpu.context.clone()) } else { make_device(&info)? };
         let mut way = None;
         if self.light(&info, gpu) {
-            match wgc::Wgc::open(&info, &device, pointer, self.fps) {
+            match wgc::Wgc::open(&info, &device, pointer, self.fps, wgc::POOL) {
                 Ok(g) => way = Some(Way::Wgc(g)),
                 Err(e) if self.no_dup => return Err(e),
                 Err(e) => {

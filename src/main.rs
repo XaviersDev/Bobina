@@ -61,6 +61,9 @@ fn main() {
     if args.first().is_some_and(|a| a == "--check-desk") {
         std::process::exit(check::desk(&args[1..]));
     }
+    if args.first().is_some_and(|a| a == "--check-way") {
+        std::process::exit(check::way(&args[1..]));
+    }
     if args.first().is_some_and(|a| a == "--quit") {
         setup::quit();
         return;

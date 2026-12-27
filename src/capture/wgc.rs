@@ -16,7 +16,7 @@ use windows::Win32::System::WinRT::Graphics::Capture::IGraphicsCaptureItemIntero
 use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_MULTITHREADED};
 
 /// How many images wait at a time. One is the least there can be, and each takes a whole screen of video memory.
-const POOL: i32 = 1;
+pub const POOL: i32 = 1;
 
 /// Set by Windows whenever an image has come.
 struct Bell(HANDLE);
@@ -42,7 +42,7 @@ pub struct Wgc {
 }
 
 impl Wgc {
-    pub fn open(info: &DisplayInfo, device: &ID3D11Device, pointer: bool, fps: u32) -> Result<Self> {
+    pub fn open(info: &DisplayInfo, device: &ID3D11Device, pointer: bool, fps: u32, images: i32) -> Result<Self> {
         unsafe {
             let _ = RoInitialize(RO_INIT_MULTITHREADED);
             let dxgi: IDXGIDevice = device.cast()?;
@@ -53,7 +53,7 @@ impl Wgc {
             let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(
                 &rt,
                 DirectXPixelFormat::B8G8R8A8UIntNormalized,
-                POOL,
+                images,
                 size,
             )?;
             let session = pool.CreateCaptureSession(&item)?;

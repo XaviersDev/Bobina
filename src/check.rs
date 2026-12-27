@@ -392,3 +392,153 @@ pub fn own(args: &[String]) -> i32 {
     }
     bad
 }
+
+/// How the card is to treat this program: as any other, or ahead of the game. Tells what Windows said to it.
+fn ahead(device: &windows::Win32::Graphics::Direct3D11::ID3D11Device, on: bool) -> String {
+    use windows::core::Interface;
+    use windows::Wdk::Graphics::Direct3D::*;
+    use windows::Win32::Graphics::Dxgi::IDXGIDevice;
+    use windows::Win32::System::Threading::GetCurrentProcess;
+    unsafe {
+        let class = if on { D3DKMT_SCHEDULINGPRIORITYCLASS_HIGH } else { D3DKMT_SCHEDULINGPRIORITYCLASS_NORMAL };
+        let a = D3DKMTSetProcessSchedulingPriorityClass(GetCurrentProcess(), class);
+        let b = device.cast::<IDXGIDevice>().and_then(|d| d.SetGPUThreadPriority(if on { 7 } else { 0 }));
+        format!("class {:08x} thread {:08x}", a.0, b.map_or_else(|e| e.code().0, |_| 0))
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Work {
+    /// No capture at all.
+    None,
+    /// Images are fetched and given back, the card does nothing with them.
+    Fetch,
+    /// Like a recording.
+    All,
+}
+
+/// Measures beside a running game what each part of the way to the video does to it: `--check-way report.txt`.
+pub fn way(args: &[String]) -> i32 {
+    use crate::capture::display::find_display;
+    use crate::capture::guard::{front, Through};
+    use crate::capture::Screen;
+    use crate::encoder::{Encoder, EncoderConfig};
+    use crate::stats::Stats;
+    use windows::Win32::System::SystemInformation::GetSystemTime;
+    const FPS: u32 = 60;
+    let Some(report) = args.first().map(PathBuf::from) else { return 1 };
+    let mut out = String::new();
+    let mut say = |s: String| {
+        let t = unsafe { GetSystemTime() };
+        let _ = writeln!(out, "{:02}:{:02}:{:02} {s}", t.wHour, t.wMinute, t.wSecond);
+        let _ = std::fs::write(&report, &out);
+    };
+    let Some(mut stats) = Stats::new() else { return 1 };
+    // Until something draws fast in front, for two seconds without a break.
+    let (mut calm, begin) = (0, Instant::now());
+    while calm < 4 {
+        std::thread::sleep(Duration::from_millis(500));
+        calm = if stats.pace().is_some_and(|p| p > 25.0) { calm + 1 } else { 0 };
+        if begin.elapsed().as_secs() > 300 {
+            say("no game".into());
+            return 1;
+        }
+    }
+    let game = front();
+    use Work::*;
+    let list: [(&str, bool, i32, Work, bool); 9] = [
+        ("compositor alone        ", true, 0, None, false),
+        ("compositor, dup, fetched", true, 0, Fetch, false),
+        ("compositor, dup, all    ", true, 0, All, false),
+        ("compositor, dup, all, ahead", true, 0, All, true),
+        ("compositor, wgc 1, all  ", true, 1, All, false),
+        ("compositor, wgc 3, all  ", true, 3, All, false),
+        ("compositor, wgc 3, all, ahead", true, 3, All, true),
+        ("own way, dup, all       ", false, 0, All, false),
+        ("nothing                 ", false, 0, None, false),
+    ];
+    say("begins".into());
+    let first = [("nothing                 ", false, 0, None, false)];
+    for (name, through, images, work, high) in first.into_iter().chain(list).chain(list) {
+        while front() != game {
+            std::thread::sleep(Duration::from_millis(300));
+            if begin.elapsed().as_secs() > 900 {
+                return 1;
+            }
+        }
+        let mut run = || -> crate::error::Result<String> {
+            let gpu = open_gpu("", find_display("")?.adapter_luid)?;
+            let told = ahead(&gpu.device, high);
+            let _t = if through { Through::new() } else { Option::None };
+            let mut screen = if work == None { Option::None } else { Some(Screen::forced(&gpu, FPS, images)?) };
+            let mut enc = match (&screen, work) {
+                (Some(s), All) => Some(Encoder::new(
+                    &gpu,
+                    EncoderConfig { codec: Codec::H264, input_width: s.w, input_height: s.h, turn: s.turn, width: s.w, height: s.h, fps: FPS, mbps: 50, kept: Option::None },
+                )?),
+                _ => Option::None,
+            };
+            let settle = Instant::now() + Duration::from_secs(2);
+            let end = settle + Duration::from_secs(10);
+            let step = Duration::from_micros(1_000_000 / FPS as u64);
+            let (mut next, mut ready) = (Instant::now(), Vec::new());
+            let (mut news, mut frames, mut grabs, mut codes, mut paces) = (0u32, 0u32, Vec::new(), Vec::new(), Vec::new());
+            let (mut asked, mut n, mut left) = (Instant::now(), 0u64, false);
+            stats.pace();
+            while Instant::now() < end {
+                next += step;
+                match next.checked_duration_since(Instant::now()) {
+                    Some(d) => std::thread::sleep(d),
+                    Option::None => next = Instant::now(),
+                }
+                left |= front() != game;
+                let count = Instant::now() >= settle;
+                if let Some(s) = &mut screen {
+                    let t = Instant::now();
+                    let new = s.grab(&gpu, false, 0, &mut |i| match &mut enc {
+                        Some(e) => e.load(i, &mut ready),
+                        Option::None => Ok(()),
+                    })?;
+                    let a = t.elapsed();
+                    if let (Some(e), true) = (&mut enc, new || n > 0) {
+                        e.encode(n * 10_000_000 / FPS as u64, n % 60 == 0, &mut ready)?;
+                        n += 1;
+                    }
+                    ready.clear();
+                    if count {
+                        news += new as u32;
+                        frames += 1;
+                        grabs.push(a.as_secs_f32() * 1000.0);
+                        codes.push((t.elapsed() - a).as_secs_f32() * 1000.0);
+                    }
+                }
+                if asked.elapsed().as_millis() >= 1000 {
+                    asked = Instant::now();
+                    if let (Some(p), true) = (stats.pace(), count) {
+                        paces.push(p);
+                    }
+                }
+            }
+            let of = |v: &mut Vec<f32>| {
+                v.sort_by(f32::total_cmp);
+                let at = |k: usize| v.get(v.len() * k / 100).copied().unwrap_or(0.0);
+                format!("{:.1} {:.1} {:.1}", at(50), at(95), at(99))
+            };
+            let shown = paces.iter().sum::<f32>() / paces.len().max(1) as f32;
+            let r = stats.read();
+            Ok(format!(
+                "shown {shown:5.1} new {:4.1} of {:4.1} grab ms {} encode ms {} card {} % memory {} MB {told}{}",
+                news as f32 / 10.0, frames as f32 / 10.0, of(&mut grabs), of(&mut codes), r.gpu, r.video.0 >> 20, if left { " LEFT" } else { "" }
+            ))
+        };
+        let r = run().unwrap_or_else(|e| format!("FAIL {e}"));
+        say(format!("{name} {r}"));
+        // The game comes to itself.
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    say("done".into());
+    unsafe {
+        let _ = windows::Win32::System::Diagnostics::Debug::MessageBeep(windows::Win32::UI::WindowsAndMessaging::MB_OK);
+    }
+    0
+}
