@@ -31,8 +31,14 @@ const OTHERS: [&str; 34] = [
 ];
 
 /// Programs that run a game under a name of their own.
-const RUNNERS: [(&str, &str); 3] =
-    [("vodka", "Grand Theft Auto VI"), ("larp", "Grand Theft Auto VI"), ("kalinka", "Grand Theft Auto VI")];
+const RUNNERS: [(&str, &str); 6] = [
+    ("vodka", "Grand Theft Auto VI"),
+    ("vodka-continued", "Grand Theft Auto VI"),
+    ("vodka-native", "Grand Theft Auto VI"),
+    ("hustler", "Grand Theft Auto VI"),
+    ("larp", "Grand Theft Auto VI"),
+    ("kalinka", "Grand Theft Auto VI"),
+];
 
 /// Names that belong to the engine and not to the game.
 const ENGINES: [&str; 8] = ["unreal", "unity", "bootstrappackagedgame", "windows", "openjdk", "java", "electron", "godot"];
