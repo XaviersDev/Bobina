@@ -1631,6 +1631,7 @@ impl App {
         let t = &mut self.set;
         let v = match s {
             Switch::Cursor => &mut t.cursor,
+            Switch::Added => &mut t.added,
             Switch::Replay => &mut t.replay,
             Switch::Sound => &mut t.sound,
             Switch::Mic => &mut t.mic,
@@ -1652,6 +1653,7 @@ impl App {
                     e.send(Cmd::Pointer(self.set.cursor));
                 }
             }
+            Switch::Added => crate::capture::guard::ADDED.store(self.set.added, Ordering::Relaxed),
             Switch::Replay => self.sync_replay(),
             Switch::Sound | Switch::Mic => self.apply_sound(),
             Switch::Separate => self.restart(),
@@ -2397,6 +2399,7 @@ pub fn run(show: u32, auto: bool) -> windows::core::Result<()> {
 
         let path = data_dir().join("settings.json");
         let set = Settings::load(&path);
+        crate::capture::guard::ADDED.store(set.added, Ordering::Relaxed);
         let mut app = App {
             hwnd,
             t: text::pick(&set.lang),

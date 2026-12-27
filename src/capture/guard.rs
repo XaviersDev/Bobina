@@ -112,10 +112,14 @@ static NEEDS: AtomicU32 = AtomicU32::new(0);
 /// Images a second it showed without that.
 static ALONE: AtomicU32 = AtomicU32::new(0);
 
+/// Whether the frames that DLSS adds are wanted. On cards that show them past the compositor there is no way to them
+/// that costs nothing: led through it, the screen changes about 60 times a second and the game waits for that.
+pub static ADDED: AtomicBool = AtomicBool::new(false);
+
 /// Whether that is the one in front.
 pub fn needed() -> bool {
     let pid = front();
-    pid != 0 && pid == NEEDS.load(Ordering::Relaxed)
+    ADDED.load(Ordering::Relaxed) && pid != 0 && pid == NEEDS.load(Ordering::Relaxed)
 }
 
 fn watch(fps: u32, news: &News) {
@@ -157,6 +161,14 @@ fn watch(fps: u32, news: &News) {
                     t._through.end();
                 }
             }
+        }
+        if !ADDED.load(Ordering::Relaxed) {
+            if let Some(t) = trial.take() {
+                t._through.end();
+            }
+            short = 0;
+            news.sizes.lock().unwrap().clear();
+            continue;
         }
         if n % 4 != 0 {
             continue;

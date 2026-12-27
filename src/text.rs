@@ -48,6 +48,7 @@ texts! {
     codec: "Кодек", "Кодек", "Codec", "Codec", "Códec", "Codec", "Codec", "Codec", "Kodek", "Kodek", "Kodek";
     format: "Формат", "Формат", "Format", "Format", "Formato", "Formato", "Format", "Formato", "Format", "Format", "Biçim";
     cursor: "Курсор", "Курсор", "Cursor", "Mauszeiger", "Cursor", "Cursor", "Curseur", "Cursore", "Kursor", "Muspekare", "İmleç";
+    added: "Кадры DLSS", "Кадри DLSS", "DLSS frames", "DLSS-Bilder", "Fotogramas de DLSS", "Quadros do DLSS", "Images DLSS", "Fotogrammi DLSS", "Klatki DLSS", "DLSS-bilder", "DLSS kareleri";
     length: "Длина повтора", "Довжина повтору", "Replay length", "Replay-Länge", "Duración", "Duração do replay", "Durée du replay", "Durata replay", "Długość powtórki", "Reprisens längd", "Tekrar süresi";
     audio: "Звук", "Звук", "Audio", "Ton", "Audio", "Áudio", "Son", "Audio", "Dźwięk", "Ljud", "Ses";
     system: "Звук компьютера", "Звук комп'ютера", "Computer sound", "Computerton", "Sonido del equipo", "Som do computador", "Son de l'ordinateur", "Audio del computer", "Dźwięk komputera", "Datorljud", "Bilgisayar sesi";

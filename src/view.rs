@@ -80,6 +80,7 @@ impl Keys {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Switch {
     Cursor,
+    Added,
     Replay,
     Sound,
     Mic,
@@ -532,6 +533,7 @@ impl Ui {
         y = self.row(c, v, y, t.codec, Side::Value(s.codec.label()), Act::Open(Pick::Codec));
         y = self.row(c, v, y, t.format, Side::Value(s.format.label()), Act::Open(Pick::Format));
         y = self.row(c, v, y, t.cursor, Side::On(s.cursor), Act::Flip(Switch::Cursor));
+        y = self.row(c, v, y, t.added, Side::On(s.added), Act::Flip(Switch::Added));
 
         y = self.group(c, y, t.replay);
         y = self.row(c, v, y, t.replay, Side::On(s.replay), Act::Flip(Switch::Replay));
