@@ -34,7 +34,8 @@ pub struct EncoderConfig {
 pub struct Kept {
     /// 10 bits a colour.
     pub deep: bool,
-    pub level: Option<u32>,
+    /// Level and tier.
+    pub level: Option<(u32, u32)>,
 }
 
 #[derive(Debug, Clone)]
@@ -55,6 +56,7 @@ impl Encoder {
             match nvenc::NvencEncoder::new(&gpu.device, &gpu.context, config.clone()) {
                 Ok(e) => return Ok(Self::Nvenc(Box::new(e))),
                 Err(e @ Error::CodecUnsupported(_)) => return Err(e),
+                Err(e) if config.kept.is_some() => return Err(e),
                 Err(e) => {
                     tracing::warn!("nvenc: {e}");
                     // The driver also offers its encoder the common way.

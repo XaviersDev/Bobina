@@ -4,6 +4,7 @@ use crate::clock::Sleeper;
 use crate::encoder::cards;
 use crate::engine::{Cmd, Engine, Event};
 use crate::error::Error;
+use crate::edit::{self, desk::{self, Ask, Desk, Do}, source::Source, write::Progress};
 use crate::{files, game};
 use crate::gfx::{Canvas, Fonts};
 use crate::keys;
@@ -16,7 +17,7 @@ use crate::update::{self, Update};
 use crate::view::{self, *};
 use std::cell::RefCell;
 use std::path::PathBuf;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tiny_skia::Pixmap;
@@ -37,6 +38,9 @@ pub const WM_SHOW: u32 = WM_APP + 3;
 const WM_LET_GO: u32 = WM_APP + 5;
 const WM_FRESH: u32 = WM_APP + 6;
 const WM_PLACED: u32 = WM_APP + 7;
+const WM_PLAYER: u32 = WM_APP + 21;
+const WM_STILL: u32 = WM_APP + 22;
+const WM_MADE: u32 = WM_APP + 23;
 
 /// How long a page takes to give way to the next one.
 const FADE_MS: u32 = 110;
@@ -70,6 +74,8 @@ const NAV: [(i32, VIRTUAL_KEY); 6] =
 const WITH_ALT: i32 = 10;
 
 type Thumb = (u64, usize, Option<Pixmap>);
+/// Which page it is for, the film, the frame and its picture.
+type Still = (u64, usize, usize, Pixmap);
 
 struct Layer {
     hwnd: HWND,
@@ -160,6 +166,16 @@ pub struct App {
     born: Instant,
     tray: Option<Tray>,
     drag: Option<Act>,
+    /// The page on which films are cut, while it is open. The window is larger then.
+    desk: Option<Box<Desk>>,
+    /// Tells the pages apart, and ends the work that is only for the last one.
+    desks: u64,
+    leave: Arc<AtomicBool>,
+    /// Pages that were left with something changed, by the film they began with.
+    drafts: Vec<(PathBuf, Box<Desk>)>,
+    making: Option<std::thread::JoinHandle<()>>,
+    /// First half of a letter that takes two.
+    half: Option<u16>,
     spun: Instant,
     taskbar: u32,
 }
@@ -345,14 +361,20 @@ impl App {
             let mut ps = PAINTSTRUCT::default();
             let dc = BeginPaint(self.hwnd, &mut ps);
             self.tick_clock();
-            let (w, h) = ((W * self.k).round() as u32, (H * self.k).round() as u32);
+            let (w, h) = self.side();
+            let (w, h) = ((w * self.k).round() as u32, (h * self.k).round() as u32);
             if self.pix.width() != w || self.pix.height() != h {
                 if let Some(p) = Pixmap::new(w, h) {
                     self.pix = p;
                 }
             }
-            let d = data!(self);
-            self.ui.draw(&mut Canvas::new(&mut self.pix, &mut self.fonts, self.k), &d);
+            let mut canvas = Canvas::new(&mut self.pix, &mut self.fonts, self.k);
+            if let Some(d) = &mut self.desk {
+                d.draw(&mut canvas, self.t, view::accent(&self.set));
+            } else {
+                let d = data!(self);
+                self.ui.draw(&mut canvas, &d);
+            }
             let mut out = vec![0; self.pix.data().len()];
             to_bgra(self.pix.data(), &mut out);
             if let Some((old, since)) = &self.fade {
@@ -391,9 +413,10 @@ impl App {
     /// Runs the timer only while something on the screen moves, and no faster than it needs.
     fn timer(&mut self) {
         let win = self.visible();
-        let home = win && self.ui.page == Page::Home;
+        let home = win && self.ui.page == Page::Home && self.desk.is_none();
+        let desk = win && self.desk.as_ref().is_some_and(|d| d.busy());
         let panel = self.panel.as_ref().map(|p| p.1.motion.busy);
-        let ms = if win && (self.ui.motion.busy || self.fade.is_some()) || panel == Some(true) {
+        let ms = if win && (self.ui.motion.busy || self.fade.is_some()) || panel == Some(true) || desk {
             15
         } else if self.st.saving && (home || panel.is_some()) || self.st.updating && home {
             33
@@ -424,7 +447,10 @@ impl App {
         }
         let before = self.st.secs;
         self.tick_clock();
-        self.redraw();
+        if self.desk.is_none() || self.fade.is_some() || self.desk.as_ref().is_some_and(|d| d.saving.is_some()) {
+            self.redraw();
+        }
+        self.watch();
         if self.panel.as_ref().is_some_and(|p| p.1.motion.busy || self.st.saving || before != self.st.secs) {
             self.draw_panel();
         }
@@ -670,7 +696,7 @@ impl App {
     }
 
     fn idle(&self) -> bool {
-        !self.st.recording && !self.st.busy && !self.st.saving
+        !self.st.recording && !self.st.busy && !self.st.saving && self.desk.is_none() && self.drafts.is_empty()
     }
 
     fn update(&mut self) {
@@ -814,7 +840,10 @@ impl App {
         unsafe {
             if GetForegroundWindow() == self.hwnd && self.visible() {
                 self.note = None;
-                self.ui.notice = Some(s.to_string());
+                match &mut self.desk {
+                    Some(d) => d.notice = Some(s.to_string()),
+                    None => self.ui.notice = Some(s.to_string()),
+                }
                 SetTimer(self.hwnd, T_SNACK, 2000, None);
                 self.redraw();
                 return;
@@ -969,6 +998,231 @@ impl App {
         }
         if click {
             self.panel_do(i);
+        }
+    }
+
+    // ---- cutting films
+
+    /// Width and height of the window, before it is scaled.
+    fn side(&self) -> (f32, f32) {
+        if self.desk.is_some() { (desk::W, desk::H) } else { (W, H) }
+    }
+
+    /// Gives the window the size of what it shows, around the same middle but within the screen.
+    fn reshape(&mut self) {
+        unsafe {
+            let p = place(MonitorFromWindow(self.hwnd, MONITOR_DEFAULTTONEAREST));
+            let (aw, ah) = ((p.work.right - p.work.left) as f32, (p.work.bottom - p.work.top) as f32);
+            self.k = GetDpiForWindow(self.hwnd) as f32 / 96.0;
+            let (w, h) = self.side();
+            if self.desk.is_some() {
+                self.k = self.k.min(aw / w).min(ah / h);
+            }
+            let (w, h) = ((w * self.k).round() as i32, (h * self.k).round() as i32);
+            let mut r = RECT::default();
+            let _ = GetWindowRect(self.hwnd, &mut r);
+            let at = |mid: i32, long: i32, from: i32, to: i32| (mid - long / 2).min(to - long).max(from);
+            let x = at((r.left + r.right) / 2, w, p.work.left, p.work.right);
+            let y = at((r.top + r.bottom) / 2, h, p.work.top, p.work.bottom);
+            let _ = SetWindowPos(self.hwnd, None, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE);
+        }
+        self.redraw();
+    }
+
+    fn edit(&mut self, path: PathBuf) {
+        let draft = self.drafts.iter().position(|d| d.0 == path).map(|n| self.drafts.remove(n).1);
+        let mut d = match draft {
+            Some(d) => d,
+            None => match Source::open(&path) {
+                Ok(s) => {
+                    let name = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+                    Box::new(Desk::new(name, s))
+                }
+                Err(e) => return self.fail(&e),
+            },
+        };
+        d.show = edit::play::card().map(|g| (g, self.hwnd, WM_PLAYER)).map_err(|e| tracing::error!("{e}")).ok();
+        self.fade = None;
+        self.ui.mouse = None;
+        self.desk = Some(d);
+        self.desks += 1;
+        self.leave = Arc::new(AtomicBool::new(false));
+        self.reshape();
+        let n = self.desk.as_mut().map_or(0, |d| {
+            d.k = self.k;
+            d.jump(d.at);
+            d.films.len()
+        });
+        (0..n).for_each(|n| self.stills(n));
+        self.timer();
+    }
+
+    /// Has the small pictures of a film made for the line below.
+    fn stills(&self, film: usize) {
+        let Some(d) = &self.desk else { return };
+        let (s, size) = (d.films[film].src.clone(), d.still_size(film));
+        let (h, id, stop) = (self.hwnd.0 as isize, self.desks, self.leave.clone());
+        std::thread::spawn(move || {
+            let r = edit::play::stills(&s, size, &stop, |n, p| {
+                let b: Still = (id, film, n, p);
+                post(h, WM_STILL, Box::into_raw(Box::new(b)) as *mut _);
+            });
+            if let Err(e) = r {
+                tracing::warn!("small pictures: {e}");
+            }
+        });
+    }
+
+    fn leave(&mut self) {
+        self.leave.store(true, Ordering::Relaxed);
+        let Some(mut d) = self.desk.take() else { return };
+        d.rest();
+        if d.touched() {
+            d.notice = None;
+            self.drafts.push((d.films[0].src.path.clone(), d));
+            if self.drafts.len() > 8 {
+                self.drafts.remove(0);
+            }
+        }
+        self.fade = None;
+        self.reshape();
+        self.reload();
+        self.timer();
+    }
+
+    /// Looks after the player.
+    fn watch(&mut self) {
+        let Some(d) = &mut self.desk else { return };
+        match d.tick() {
+            Ok(true) => self.redraw(),
+            Ok(false) => {}
+            Err(code) => {
+                tracing::error!("the player gave up: {code:x}");
+                let e = Error::CodecUnsupported(d.films[0].src.codec.label());
+                self.fail(&e);
+            }
+        }
+        self.timer();
+    }
+
+    /// Writes the film, or stops doing so.
+    fn make(&mut self) {
+        let Some(d) = &mut self.desk else { return };
+        if let Some(p) = &d.saving {
+            return p.stop.store(true, Ordering::Relaxed);
+        }
+        d.play(false);
+        let state = Arc::new(Progress::default());
+        d.saving = Some(state.clone());
+        d.notice = None;
+        let films: Vec<_> = d.films.iter().map(|f| f.src.clone()).collect();
+        let (pieces, marks) = (d.plan.pieces.clone(), d.drawn());
+        let to = edit::beside(&films[0].path);
+        let (h, card) = (self.hwnd.0 as isize, self.set.gpu.clone());
+        self.making = Some(std::thread::spawn(move || {
+            use windows::Win32::System::Com::*;
+            unsafe {
+                let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            }
+            let from = Instant::now();
+            let r = edit::export(&films, &pieces, &marks, &card, &to, &state).map(|_| to);
+            tracing::info!("{} pieces, {} marks: {r:?} in {:?}", pieces.len(), marks.len(), from.elapsed());
+            post(h, WM_MADE, Box::into_raw(Box::new(r)) as *mut _);
+        }));
+        self.redraw();
+        self.timer();
+    }
+
+    fn made(&mut self, r: crate::error::Result<PathBuf>) {
+        if let Some(d) = &mut self.desk {
+            d.saving = None;
+        }
+        self.making = None;
+        match r {
+            Err(Error::Stopped) => {}
+            r => self.done(r, self.t.saved),
+        }
+        self.redraw();
+        self.timer();
+    }
+
+    /// Files that were chosen or dropped on the window.
+    fn take_in(&mut self, list: Vec<PathBuf>) {
+        for p in list {
+            if edit::is_film(&p) {
+                match &mut self.desk {
+                    None => self.edit(p),
+                    Some(d) if d.saving.is_none() => match Source::open(&p) {
+                        Ok(s) => {
+                            let before = d.films.len();
+                            let n = d.add_film(s);
+                            if n == before {
+                                self.stills(n);
+                            }
+                        }
+                        Err(e) => self.fail(&e),
+                    },
+                    _ => {}
+                }
+            } else if let (true, Some(d)) = (edit::is_picture(&p), &mut self.desk) {
+                match edit::look::picture(&p) {
+                    Ok(x) => d.add_picture(x, self.t),
+                    Err(e) => self.fail(&e),
+                }
+            }
+        }
+        self.redraw();
+        self.timer();
+    }
+
+    /// What the page asks for. Some of it has to wait until nothing holds the state.
+    fn ask(&mut self, a: Ask) -> Option<Later> {
+        match a {
+            Ask::Move => return Some(Later::Move),
+            Ask::Picture => return Some(Later::Choose(false)),
+            Ask::Video => return Some(Later::Choose(true)),
+            Ask::Back => self.leave(),
+            Ask::Save => self.make(),
+            Ask::Minimize => self.act(Act::Minimize),
+            Ask::Close => self.close(),
+        }
+        None
+    }
+
+    fn desk_key(&mut self, vk: u16) -> (bool, Option<Later>) {
+        let Some(d) = &mut self.desk else { return (false, None) };
+        let down = |k: VIRTUAL_KEY| unsafe { GetKeyState(k.0 as i32) } < 0;
+        let ctrl = down(VK_CONTROL);
+        if ctrl && vk == b'V' as u16 {
+            if let Some(s) = shell::pasted() {
+                d.letter(&s);
+            }
+            self.redraw();
+            return (true, None);
+        }
+        let (used, ask) = d.key(vk, ctrl, down(VK_SHIFT), self.t);
+        let then = ask.and_then(|a| self.ask(a));
+        self.redraw();
+        self.timer();
+        (used, then)
+    }
+
+    fn letter(&mut self, u: u16) {
+        let Some(d) = &mut self.desk else { return };
+        let ctrl = unsafe { GetKeyState(VK_CONTROL.0 as i32) < 0 && GetKeyState(VK_MENU.0 as i32) >= 0 };
+        if u < 32 || u == 127 || ctrl {
+            return;
+        }
+        let pair = match self.half.take() {
+            Some(h) => vec![h, u],
+            None if (0xD800..0xDC00).contains(&u) => {
+                self.half = Some(u);
+                return;
+            }
+            None => vec![u],
+        };
+        if d.letter(&String::from_utf16_lossy(&pair)) {
+            self.redraw();
         }
     }
 
@@ -1319,7 +1573,12 @@ impl App {
             Act::Disable => self.disable(),
             Act::Update => self.update(),
             Act::AskDelete(n) => self.ui.ask = Some(n),
-            Act::Slide(_) | Act::Drag | Act::Folder | Act::Delete(_) => {}
+            Act::Edit(n) => {
+                if let Some(p) = self.clips.get(n).map(|c| c.path.clone()) {
+                    self.edit(p);
+                }
+            }
+            Act::Slide(_) | Act::Drag | Act::Folder | Act::Delete(_) | Act::EditOther => {}
         }
         self.redraw();
     }
@@ -1359,6 +1618,9 @@ impl App {
     fn close(&mut self) {
         unsafe {
             if self.set.tray {
+                if let Some(d) = &mut self.desk {
+                    d.play(false);
+                }
                 let _ = ShowWindow(self.hwnd, SW_HIDE);
                 self.ui.mouse = None;
                 self.timer();
@@ -1395,6 +1657,8 @@ enum Later {
     Delete(usize),
     Move,
     Exit,
+    /// A film, or a picture to lie over one.
+    Choose(bool),
 }
 
 fn with<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
@@ -1429,6 +1693,18 @@ fn later(hwnd: HWND, l: Later) {
                 a.redraw();
             });
         }
+        Later::Choose(film) => {
+            let Some((now, name)) = with(|a| {
+                let beside = a.desk.as_ref().and_then(|d| d.films[0].src.path.parent().map(Into::into));
+                (beside.unwrap_or(a.set.folder.clone()), if film { a.t.video } else { a.t.picture })
+            }) else {
+                return;
+            };
+            let kinds = if film { "*.mp4;*.mov;*.m4v" } else { "*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif" };
+            if let Some(p) = files::choose_file(hwnd, &now, name, kinds) {
+                with(|a| a.take_in(vec![p]));
+            }
+        }
         Later::Move => unsafe {
             let _ = ReleaseCapture();
             SendMessageW(hwnd, WM_NCLBUTTONDOWN, WPARAM(HTCAPTION as usize), LPARAM(0));
@@ -1436,6 +1712,14 @@ fn later(hwnd: HWND, l: Later) {
         Later::Exit => unsafe {
             // The recording is finished before the program goes.
             let e = with(|a| {
+                if let Some(p) = a.desk.as_ref().and_then(|d| d.saving.as_ref()) {
+                    p.stop.store(true, Ordering::Relaxed);
+                }
+                if let Some(m) = a.making.take() {
+                    let _ = m.join();
+                }
+                a.leave.store(true, Ordering::Relaxed);
+                a.desk = None;
                 a.close_panel();
                 a.keep();
                 let _ = ShowWindow(a.hwnd, SW_HIDE);
@@ -1468,6 +1752,17 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             with(|a| {
                 let (x, y) = xy(lp);
                 let p = (x / a.k, y / a.k);
+                let mut t = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
+                let _ = TrackMouseEvent(&mut t);
+                if let Some(d) = &mut a.desk {
+                    let before = d.mouse.and_then(|m| d.hit(m.0, m.1));
+                    d.moved(p.0, p.1);
+                    if d.gripped().is_some() || before != d.hit(p.0, p.1) {
+                        a.redraw();
+                        a.timer();
+                    }
+                    return;
+                }
                 if let Some(Act::Slide(m)) = a.drag {
                     a.volume(m, p.0);
                 }
@@ -1476,12 +1771,15 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 if before != a.ui.hit(p.0, p.1) || a.ui.page == Page::Home {
                     a.redraw();
                 }
-                let mut t = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
-                let _ = TrackMouseEvent(&mut t);
             });
         }
         WM_MOUSELEAVE => {
             with(|a| {
+                if let Some(d) = &mut a.desk {
+                    if d.gripped().is_none() {
+                        d.mouse = None;
+                    }
+                }
                 a.ui.mouse = None;
                 a.redraw();
             });
@@ -1489,6 +1787,16 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         WM_LBUTTONDOWN => {
             with(|a| {
                 let (x, y) = xy(lp);
+                if let Some(d) = &mut a.desk {
+                    let ask = d.down(x / a.k, y / a.k);
+                    if d.gripped().is_some() {
+                        SetCapture(hwnd);
+                    }
+                    then = ask.and_then(|k| a.ask(k));
+                    a.redraw();
+                    a.timer();
+                    return;
+                }
                 let hit = a.ui.hit(x / a.k, y / a.k).map(|h| h.1);
                 a.drag = hit;
                 match hit {
@@ -1504,6 +1812,14 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         WM_LBUTTONUP => {
             with(|a| {
                 let (x, y) = xy(lp);
+                if let Some(d) = &mut a.desk {
+                    let _ = ReleaseCapture();
+                    let ask = d.up(x / a.k, y / a.k, a.t);
+                    then = ask.and_then(|k| a.ask(k));
+                    a.redraw();
+                    a.timer();
+                    return;
+                }
                 let hit = a.ui.hit(x / a.k, y / a.k).map(|h| h.1);
                 match a.drag.take() {
                     Some(Act::Slide(_)) => {
@@ -1513,6 +1829,7 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                     // The button counts only if it was pressed on the same thing.
                     d if d.is_some() && d == hit => match hit.unwrap() {
                         Act::Folder => then = Some(Later::Folder),
+                        Act::EditOther => then = Some(Later::Choose(true)),
                         Act::Delete(n) => then = Some(Later::Delete(n)),
                         h => a.act(h),
                     },
@@ -1522,6 +1839,10 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         }
         WM_MOUSEWHEEL => {
             with(|a| {
+                if let Some(d) = &mut a.desk {
+                    d.wheel((wp.0 >> 16) as i16 as f32 / 120.0, wp.0 & 8 != 0);
+                    return a.redraw();
+                }
                 if a.ui.pick.is_none() {
                     let d = (wp.0 >> 16) as i16 as f32 / 120.0;
                     let v = H - 134.0;
@@ -1529,6 +1850,44 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                     a.redraw();
                 }
             });
+        }
+        WM_KEYDOWN if with(|a| a.desk.is_some()) == Some(true) => {
+            if let Some((used, next)) = with(|a| a.desk_key(wp.0 as u16)) {
+                (done, then) = (used, next);
+            }
+        }
+        WM_CHAR => {
+            with(|a| a.letter(wp.0 as u16));
+        }
+        WM_DROPFILES => {
+            use windows::Win32::UI::Shell::{DragFinish, DragQueryFileW, HDROP};
+            let d = HDROP(wp.0 as _);
+            let n = DragQueryFileW(d, u32::MAX, None);
+            let list = (0..n)
+                .map(|i| {
+                    let mut b = vec![0; DragQueryFileW(d, i, None) as usize + 1];
+                    let n = DragQueryFileW(d, i, Some(&mut b)) as usize;
+                    PathBuf::from(String::from_utf16_lossy(&b[..n]))
+                })
+                .collect();
+            DragFinish(d);
+            with(|a| a.take_in(list));
+        }
+        WM_PLAYER => {
+            with(App::watch);
+        }
+        WM_STILL => {
+            let (id, film, n, p) = *Box::from_raw(lp.0 as *mut Still);
+            with(|a| {
+                if let Some(d) = a.desk.as_mut().filter(|_| id == a.desks) {
+                    d.put_still(film, n, p);
+                    a.redraw();
+                }
+            });
+        }
+        WM_MADE => {
+            let r = *Box::from_raw(lp.0 as *mut crate::error::Result<PathBuf>);
+            with(|a| a.made(r));
         }
         WM_KEYDOWN | WM_SYSKEYDOWN => done = with(|a| a.keydown(wp.0 as u16)).unwrap_or(false),
         WM_HOTKEY => {
@@ -1544,6 +1903,9 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 T_SNACK => {
                     let _ = KillTimer(hwnd, T_SNACK);
                     a.ui.notice = None;
+                    if let Some(d) = &mut a.desk {
+                        d.notice = None;
+                    }
                     a.redraw();
                 }
                 T_SAVED => {
@@ -1657,6 +2019,10 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             });
         }
         WM_DPICHANGED => {
+            if with(|a| a.desk.is_some()) == Some(true) {
+                with(App::reshape);
+                return LRESULT(0);
+            }
             with(|a| a.k = (wp.0 & 0xffff) as f32 / 96.0);
             let r = &*(lp.0 as *const RECT);
             let _ = SetWindowPos(hwnd, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
@@ -1666,6 +2032,22 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             with(|a| a.timer());
         }
         WM_SETCURSOR if lp.0 & 0xffff == HTCLIENT as isize => {
+            let desk = with(|a| {
+                let d = a.desk.as_ref()?;
+                let on = d.gripped().or_else(|| d.mouse.and_then(|m| d.hit(m.0, m.1)));
+                Some(match on {
+                    None | Some(Do::Empty | Do::Move) => IDC_ARROW,
+                    Some(Do::Left(_) | Do::Right(_) | Do::Begin(_) | Do::End(_)) => IDC_SIZEWE,
+                    Some(Do::View(_)) => IDC_SIZEALL,
+                    Some(Do::Handle(_)) => IDC_SIZENWSE,
+                    Some(Do::Field) => IDC_IBEAM,
+                    _ => IDC_HAND,
+                })
+            });
+            if let Some(c) = desk.flatten().and_then(|c| LoadCursorW(None, c).ok()) {
+                SetCursor(c);
+                return LRESULT(1);
+            }
             let hand = with(|a| {
                 let m = a.ui.mouse?;
                 a.ui.hit(m.0, m.1).filter(|h| h.1 != Act::Drag)
@@ -1763,6 +2145,7 @@ pub fn run(show: u32, auto: bool) -> windows::core::Result<()> {
         SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut area as *mut _ as *mut _), Default::default())?;
         let (x, y) = ((area.left + area.right - w) / 2, (area.top + area.bottom - h) / 2);
         SetWindowPos(hwnd, None, x, y, w, h, SWP_NOZORDER | SWP_NOACTIVATE)?;
+        windows::Win32::UI::Shell::DragAcceptFiles(hwnd, true);
         let corner = DWMWCP_ROUND;
         let _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &corner as *const _ as *const _, 4);
         let dark = BOOL(1);
@@ -1811,6 +2194,12 @@ pub fn run(show: u32, auto: bool) -> windows::core::Result<()> {
             born: Instant::now(),
             tray: Some(Tray::new(hwnd, icon)),
             drag: None,
+            desk: None,
+            desks: 0,
+            leave: Arc::new(AtomicBool::new(false)),
+            drafts: Vec::new(),
+            making: None,
+            half: None,
             spun: Instant::now(),
             taskbar: RegisterWindowMessageW(w!("TaskbarCreated")),
         };

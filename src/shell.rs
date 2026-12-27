@@ -135,3 +135,23 @@ fn wave(tones: &[f32]) -> Vec<u8> {
     }
     v
 }
+
+/// Text that was copied somewhere.
+pub fn pasted() -> Option<String> {
+    use windows::Win32::Foundation::HGLOBAL;
+    use windows::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
+    use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
+    unsafe {
+        OpenClipboard(None).ok()?;
+        // 13 is text in UTF-16.
+        let s = GetClipboardData(13).ok().and_then(|h| {
+            let h = HGLOBAL(h.0);
+            let p = GlobalLock(h) as *const u16;
+            let s = (!p.is_null()).then(|| windows::core::PCWSTR(p).to_string().ok()).flatten();
+            let _ = GlobalUnlock(h);
+            s
+        });
+        let _ = CloseClipboard();
+        s.map(|s| s.replace('\r', "").chars().take(2000).collect())
+    }
+}

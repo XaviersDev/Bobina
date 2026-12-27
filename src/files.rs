@@ -107,6 +107,25 @@ pub fn open(path: &Path) {
     }
 }
 
+/// Lets a file be chosen; `kinds` is a list such as "*.mp4;*.mov".
+pub fn choose_file(hwnd: HWND, now: &Path, name: &str, kinds: &str) -> Option<PathBuf> {
+    use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
+    unsafe {
+        let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        d.SetOptions(FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST).ok()?;
+        let (name, kinds) = (HSTRING::from(name), HSTRING::from(kinds));
+        d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: windows::core::PCWSTR(name.as_ptr()), pszSpec: windows::core::PCWSTR(kinds.as_ptr()) }]).ok()?;
+        if let Ok(i) = SHCreateItemFromParsingName::<_, _, IShellItem>(&HSTRING::from(now.as_os_str()), None) {
+            let _ = d.SetDefaultFolder(&i);
+        }
+        d.Show(hwnd).ok()?;
+        let p = d.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let s = p.to_string().ok();
+        CoTaskMemFree(Some(p.0 as *const _));
+        s.map(PathBuf::from)
+    }
+}
+
 /// To the recycle bin. Windows asks first if the disk has none.
 pub fn recycle(hwnd: HWND, path: &Path) -> bool {
     use std::os::windows::ffi::OsStrExt;

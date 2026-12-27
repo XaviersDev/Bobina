@@ -7,6 +7,7 @@ Screen recorder with instant replay for Windows. Written in Rust. NVIDIA, AMD an
 ![Overlay](docs/img/en.webp)
 
 - recording and instant replay
+- an editor: trim, split, join, texts, stickers and pictures. The video is copied as it is; only the frames next to a cut and those with something on them are encoded again
 - H.264, HEVC, AV1, up to 4K and 240 fps
 - HEVC and AV1 with 10 bits a colour on NVIDIA
 - the frames that DLSS adds are recorded too

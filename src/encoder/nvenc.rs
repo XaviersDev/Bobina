@@ -170,9 +170,12 @@ impl NvencEncoder {
                 }
             }
 
-            if let Some(l) = config.kept.as_ref().and_then(|k| k.level) {
+            if let Some((level, tier)) = config.kept.as_ref().and_then(|k| k.level) {
                 let at = if config.codec == Codec::H264 { 4 } else { 0 };
-                encode_cfg.encodeCodecConfig.bytes[at..at + 4].copy_from_slice(&l.to_le_bytes());
+                encode_cfg.encodeCodecConfig.bytes[at..at + 4].copy_from_slice(&level.to_le_bytes());
+                if config.codec == Codec::Hevc {
+                    encode_cfg.encodeCodecConfig.bytes[4..8].copy_from_slice(&tier.to_le_bytes());
+                }
             }
 
             // Initialize encoder

@@ -1,7 +1,7 @@
 //! Puts a film together from pieces of others and writes it.
 
 use super::cut::{self, Part};
-use super::source::{with_codes, with_lengths, Source};
+use super::source::{starts, with_lengths, Source};
 use crate::encoder::EncodedPacket;
 use crate::error::{Error, Result};
 use crate::settings::Codec;
@@ -11,6 +11,7 @@ use std::io::{Read, Seek, SeekFrom, Write};
 use std::ops::Range;
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Piece {
@@ -89,7 +90,7 @@ fn ordinary(entry: &[u8]) -> bool {
 }
 
 /// The sound of one track for the whole film, picked so that it never drifts from the picture.
-fn gather(films: &[Source], pieces: &[Piece], track: usize, scale: u32) -> (Vec<Unit>, u64) {
+fn gather(films: &[Arc<Source>], pieces: &[Piece], track: usize, scale: u32) -> (Vec<Unit>, u64) {
     let mut out: Vec<Unit> = Vec::new();
     let (mut now, mut begin, mut late) = (0i64, 0.0f64, 0u64);
     let quiet = pieces.iter().all(|p| films[p.src].sound.get(track).is_none_or(|t| ordinary(&t.entry)));
@@ -142,7 +143,7 @@ struct Out<'a> {
     file: File,
     at: u64,
     inputs: Vec<File>,
-    films: &'a [Source],
+    films: &'a [Arc<Source>],
     /// What was copied in one go: source, place there, place here, length.
     whole: (usize, u64, u64, u64),
     buf: Vec<u8>,
@@ -206,7 +207,7 @@ pub fn alike(a: &Source, b: &Source) -> bool {
 }
 
 /// `drawn` are the times in the new film, in seconds, at which something lies over the picture.
-pub fn write(films: &[Source], pieces: &[Piece], drawn: &[Range<f64>], to: &Path, mut make: Option<&mut dyn Make>, state: &Progress) -> Result<()> {
+pub fn write(films: &[Arc<Source>], pieces: &[Piece], drawn: &[Range<f64>], to: &Path, mut make: Option<&mut dyn Make>, state: &Progress) -> Result<()> {
     let first = &films[pieces.first().ok_or_else(|| Error::Mux("empty".into()))?.src];
     let same = pieces.iter().all(|p| films[p.src].video.scale == first.video.scale);
     let scale = if same { first.video.scale } else { 90_000 };
@@ -264,7 +265,7 @@ pub fn write(films: &[Source], pieces: &[Piece], drawn: &[Range<f64>], to: &Path
             let want = (((begin + to - from) * 48_000.0 / 1024.0).round() as usize).saturating_sub(units.len());
             // It begins where the sound so far has ended.
             let off = units.len() as f64 * 1024.0 / 48_000.0 - begin;
-            let mut v = if s.sound.is_empty() { Vec::new() } else { m.sound(s, from + off, to + 0.05)? };
+            let mut v = if s.sound.is_empty() { Vec::new() } else { m.sound(s, from + off, to)? };
             v.resize(want, SILENCE.to_vec());
             units.extend(v.into_iter().map(|d| Unit { bytes: Bytes::Here(d), len: 1024 }));
             begin += to - from;
@@ -333,9 +334,17 @@ pub fn write(films: &[Source], pieces: &[Piece], drawn: &[Range<f64>], to: &Path
                 for (i, n) in list.iter().enumerate() {
                     let v = of(n);
                     let (mut at, mut size) = (0, v.size);
-                    if i == 0 && sets != s.header {
+                    let first = i == 0 && !frames.is_empty();
+                    let open = first && s.codec == Codec::Hevc && s.mixed();
+                    let mut whole = if i == 0 && (sets != s.header || open || s.codec == Codec::Av1) { Some(s.read(&mut out.inputs[*src], *n)?) } else { None };
+                    if s.codec == Codec::Av1 {
+                        whole = whole.filter(|d| !starts(d));
+                    }
+                    if let Some(mut d) = whole {
                         // From here on the player needs those of this film again.
-                        let d = s.read(&mut out.inputs[*src], *n)?;
+                        if open {
+                            broken(&mut d);
+                        }
                         let d = [&s.header[..], &d].concat();
                         let d = if s.codec == Codec::Av1 { d } else { with_lengths(&d, s.prefix) };
                         (at, size) = (out.put(&d)?, d.len() as u32);
@@ -374,7 +383,7 @@ pub fn write(films: &[Source], pieces: &[Piece], drawn: &[Range<f64>], to: &Path
     video.side = (first.w, first.h);
     video.name = "Video".into();
     let copies = parts.iter().any(|p| matches!(p.1, Part::Copy { .. }));
-    video.entry = if copies { first.entry() } else { recoded(first, &sets) };
+    video.entry = if copies { first.video.entry.clone() } else { recoded(first, &sets) };
     let tracks: Vec<OutTrack> = std::iter::once(video).chain(sound.into_iter().map(|s| s.0)).collect();
     let size = out.at - begin;
     out.file.write_all(&build_index(&tracks))?;
@@ -386,9 +395,13 @@ pub fn write(films: &[Source], pieces: &[Piece], drawn: &[Range<f64>], to: &Path
 
 const MADE: u64 = 1_500_000;
 
-impl Source {
-    fn entry(&self) -> Vec<u8> {
-        self.video.entry.clone()
+/// Tells a player of HEVC that the film was cut before this whole picture. The coding knows two kinds of the same
+/// picture for that; only the number of the kind changes.
+fn broken(d: &mut [u8]) {
+    for i in 3..d.len() {
+        if d[i - 3..i] == [0, 0, 1] && d[i] >> 1 & 63 == 21 {
+            d[i] = d[i] & 0x81 | 18 << 1;
+        }
     }
 }
 
@@ -431,14 +444,4 @@ fn times(frames: &[Frame], end: i64) -> OutTrack {
         t.later.clear();
     }
     t
-}
-
-/// The sets in a sample as they would stand in a header. Only for comparing.
-pub fn sets_of(codec: Codec, sample: &[u8], prefix: usize) -> Vec<u8> {
-    let keep = |n: &[u8]| match codec {
-        Codec::H264 => matches!(n.first().map(|b| b & 31), Some(7 | 8)),
-        _ => matches!(n.first().map(|b| b >> 1 & 63), Some(32..=34)),
-    };
-    let d = with_codes(sample, prefix);
-    crate::storage::split_annex_b_nals(&d).into_iter().filter(|n| keep(n)).flat_map(|n| [&[0, 0, 0, 1], n].concat()).collect()
 }

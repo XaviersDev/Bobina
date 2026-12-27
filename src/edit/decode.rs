@@ -1,6 +1,6 @@
 //! Turns the frames of a film back into pictures on the graphics card, and its sound into samples.
 
-use super::source::{Source, NEVER};
+use super::source::{starts, Source, NEVER};
 use crate::encoder::Gpu;
 use crate::error::{Error, Result};
 use crate::settings::Codec;
@@ -149,7 +149,7 @@ impl Decoder {
             self.mft.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0)?;
             for n in first..=last {
                 let mut d = s.read(f, n)?;
-                if n == first && s.codec != Codec::Av1 {
+                if n == first && (s.codec != Codec::Av1 || !starts(&d)) {
                     d.splice(0..0, s.header.iter().copied());
                 }
                 let b = MFCreateMemoryBuffer(d.len() as u32)?;

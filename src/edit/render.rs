@@ -384,10 +384,9 @@ impl Maker {
         let screen = crate::capture::display::find_display("").map(|d| d.adapter_luid).unwrap_or_default();
         let gpu = open_gpu(card, screen)?;
         let fps = like.fps();
-        let level = level(like);
+        let deep = crate::storage::ten_bits(like.codec, &like.header);
         let mut fault = None;
-        // The more, the less is lost. A level may forbid it.
-        let encoder = [300, 200, 120, 80, 50, 20].into_iter().find_map(|mbps| {
+        let mut open = |mbps: u32, level: Option<(u32, u32)>| {
             let c = EncoderConfig {
                 codec: like.codec,
                 input_width: like.w,
@@ -397,13 +396,17 @@ impl Maker {
                 height: like.h,
                 fps,
                 mbps,
-                kept: Some(Kept { deep: crate::storage::ten_bits(like.codec, &like.header), level }),
+                kept: Some(Kept { deep, level }),
             };
             Encoder::new(&gpu, c).map_err(|e| fault = Some(e)).ok()
-        });
-        let encoder = match encoder {
+        };
+        // Best is an encoder that writes the very same parameter sets: then no player can tell where it was cut.
+        // The higher the bitrate, the less is lost, but a level may forbid it.
+        const RATES: [u32; 6] = [300, 200, 120, 80, 50, 20];
+        let own = level(like).and_then(|l| RATES.into_iter().find_map(|r| open(r, Some(l)))).filter(|e| e.header() == like.header);
+        let encoder = match own.or_else(|| RATES.into_iter().find_map(|r| open(r, None))) {
             Some(e) => e,
-            None => return Err(fault.unwrap()),
+            None => return Err(fault.unwrap_or(Error::CodecUnsupported(like.codec.label()))),
         };
         tracing::info!("the same parameter sets: {}", like.header == encoder.header());
         let painter = Painter::new(&gpu)?;
@@ -437,11 +440,14 @@ impl Maker {
 }
 
 /// The level a stream was coded for, so that the new frames are told the same way.
-fn level(s: &Source) -> Option<u32> {
+fn level(s: &Source) -> Option<(u32, u32)> {
     let find = |f: fn(u8) -> bool| crate::storage::split_annex_b_nals(&s.header).into_iter().find(|n| n.first().is_some_and(|b| f(*b))).map(<[u8]>::to_vec);
     match s.codec {
-        Codec::H264 => find(|b| b & 31 == 7)?.get(3).map(|l| *l as u32),
-        Codec::Hevc => crate::storage::unescape(&find(|b| b >> 1 & 63 == 33)?).get(14).map(|l| *l as u32),
+        Codec::H264 => find(|b| b & 31 == 7)?.get(3).map(|l| (*l as u32, 0)),
+        Codec::Hevc => {
+            let sps = crate::storage::unescape(&find(|b| b >> 1 & 63 == 33)?);
+            Some((*sps.get(14)? as u32, sps.get(3)? >> 5 & 1)).map(|(l, t)| (l, t as u32))
+        }
         Codec::Av1 => None,
     }
 }
@@ -480,17 +486,21 @@ impl Make for Maker {
     }
 
     fn sound(&mut self, s: &Source, from: f64, to: f64) -> Result<Vec<Vec<u8>>> {
-        let v = decode::sound(&s.path, from, to)?;
-        let pcm: Vec<u8> = v.iter().flatten().flat_map(|x| ((x.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes()).collect();
-        let e = MfAacEncoder::new(192)?;
-        let mut out = Vec::new();
-        for b in pcm.chunks(4096) {
-            let mut b = b.to_vec();
-            b.resize(4096, 0);
-            out.extend(e.encode_pcm_i16(&b, 0)?.into_iter().map(|p| p.0));
-        }
-        Ok(out)
+        sound(s, from, to)
     }
+}
+
+/// Sound between two moments as AAC, and a little more, as the coder keeps the last for itself.
+pub fn sound(s: &Source, from: f64, to: f64) -> Result<Vec<Vec<u8>>> {
+    let v = decode::sound(&s.path, from, to + 0.15)?;
+    let pcm: Vec<u8> = v.iter().flatten().flat_map(|x| ((x.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes()).collect();
+    let e = MfAacEncoder::new(192)?;
+    let mut out = Vec::new();
+    for b in pcm.chunks_exact(4096) {
+        out.extend(e.encode_pcm_i16(b, 0)?.into_iter().map(|p| p.0));
+    }
+    // It answers one frame late: the first holds nothing but silence.
+    Ok(out.into_iter().skip(1).collect())
 }
 
 impl Drop for Maker {

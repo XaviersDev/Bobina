@@ -120,6 +120,27 @@ impl Fonts {
         self.run(text, w, px).1
     }
 
+    /// The shape of a line of text that begins at (0, 0) on its baseline, and its width.
+    pub fn outline(&mut self, text: &str, w: Weight, px: f32) -> (Option<Path>, f32) {
+        let (run, width) = self.run(text, w, px);
+        let mut p = PathBuilder::new();
+        let mut s = self.scale.builder(Self::face(w)).size(px).hint(false).build();
+        for (id, x) in run {
+            let Some(o) = s.scale_outline(id) else { continue };
+            use swash::zeno::{Command, PathData};
+            for c in o.path().commands() {
+                match c {
+                    Command::MoveTo(a) => p.move_to(x + a.x, -a.y),
+                    Command::LineTo(a) => p.line_to(x + a.x, -a.y),
+                    Command::QuadTo(a, b) => p.quad_to(x + a.x, -a.y, x + b.x, -b.y),
+                    Command::CurveTo(a, b, c) => p.cubic_to(x + a.x, -a.y, x + b.x, -b.y, x + c.x, -c.y),
+                    Command::Close => p.close(),
+                }
+            }
+        }
+        (p.finish(), width)
+    }
+
     fn glyph(&mut self, w: Weight, id: GlyphId, px: f32, sub: u8) -> &Glyph {
         // Sizes come from a handful of styles and scales, but a resize can still add up.
         if self.glyphs.len() > 2000 {
@@ -297,6 +318,60 @@ impl<'a> Canvas<'a> {
         self.pix.fill_path(&path, &p, FillRule::Winding, t, m.as_ref());
     }
 
+    /// Puts a picture point for point on its place, as much of it as lies within `a`.
+    pub fn stamp(&mut self, img: &Pixmap, a: Area) {
+        let (x0, y0) = ((a.x * self.k).round() as i32, (a.y * self.k).round() as i32);
+        let (x1, y1) = ((a.right() * self.k).round() as i32, (a.bottom() * self.k).round() as i32);
+        let (pw, ph) = (self.pix.width() as i32, self.pix.height() as i32);
+        let (l, r) = (x0.max(0), x1.min(pw).min(x0 + img.width() as i32));
+        if r <= l {
+            return;
+        }
+        let row = img.width() as usize * 4;
+        for y in y0.max(0)..y1.min(ph).min(y0 + img.height() as i32) {
+            let from = (y - y0) as usize * row + (l - x0) as usize * 4;
+            let to = (y * pw + l) as usize * 4;
+            let n = (r - l) as usize * 4;
+            self.pix.data_mut()[to..to + n].copy_from_slice(&img.data()[from..from + n]);
+        }
+    }
+
+    /// Lays a picture with see-through parts over what is there, only within `a`.
+    pub fn lay(&mut self, img: &Pixmap, x: f32, y: f32, within: Area) {
+        let (x0, y0) = ((x * self.k).round() as i32, (y * self.k).round() as i32);
+        let of = |v: f32| (v * self.k).round() as i32;
+        let (pw, ph) = (self.pix.width() as i32, self.pix.height() as i32);
+        let (l, r) = (x0.max(of(within.x)).max(0), (x0 + img.width() as i32).min(of(within.right())).min(pw));
+        let (t, b) = (y0.max(of(within.y)).max(0), (y0 + img.height() as i32).min(of(within.bottom())).min(ph));
+        let (src, w) = (img.data(), img.width() as i32);
+        for y in t..b {
+            for x in l..r {
+                let i = (((y - y0) * w + x - x0) * 4) as usize;
+                let a = src[i + 3] as u32;
+                if a == 0 {
+                    continue;
+                }
+                let o = ((y * pw + x) * 4) as usize;
+                let d = &mut self.pix.data_mut()[o..o + 4];
+                for n in 0..4 {
+                    d[n] = (src[i + n] as u32 + (d[n] as u32 * (255 - a) + 127) / 255).min(255) as u8;
+                }
+            }
+        }
+    }
+
+    /// Paints over what sticks out of round corners.
+    pub fn corners(&mut self, a: Area, r: f32, c: Rgba) {
+        let mut p = PathBuilder::new();
+        if let (Some(rect), Some(inner)) = (Rect::from_xywh(a.x, a.y, a.w, a.h), rounded(a, [r; 4])) {
+            p.push_rect(rect);
+            p.push_path(&inner);
+            if let Some(p) = p.finish() {
+                self.fill(&p, c);
+            }
+        }
+    }
+
     pub fn width(&mut self, text: &str, w: Weight, size: f32) -> f32 {
         let k = self.k;
         self.fonts.width(text, w, size * k) / k
@@ -420,6 +495,17 @@ pub enum Icon {
     Play,
     Picture,
     Stats,
+    Back,
+    Cut,
+    Split,
+    Before,
+    Behind,
+    Pause,
+    Undo,
+    Redo,
+    Plus,
+    Text,
+    Smile,
 }
 
 /// Line icons on a 24 unit grid, centred on (x, y).
@@ -506,6 +592,57 @@ pub fn icon(c: &mut Canvas, i: Icon, x: f32, y: f32, size: f32, col: Rgba) {
             l(c, &[(6.5, 16.0), (6.5, 12.0)]);
             l(c, &[(12.0, 16.0), (12.0, 4.5)]);
             l(c, &[(17.5, 16.0), (17.5, 8.5)]);
+        }
+        Icon::Back => l(c, &[(14.5, 6.0), (8.5, 12.0), (14.5, 18.0)]),
+        Icon::Cut => {
+            arc(c, 6.5, 6.5, 2.7, 0.0, 360.0);
+            arc(c, 6.5, 17.5, 2.7, 0.0, 360.0);
+            l(c, &[(8.8, 8.0), (20.0, 16.5)]);
+            l(c, &[(8.8, 16.0), (20.0, 7.5)]);
+        }
+        Icon::Split => {
+            l(c, &[(12.0, 3.5), (12.0, 20.5)]);
+            l(c, &[(8.5, 7.0), (4.0, 7.0), (4.0, 17.0), (8.5, 17.0)]);
+            l(c, &[(15.5, 7.0), (20.0, 7.0), (20.0, 17.0), (15.5, 17.0)]);
+        }
+        Icon::Before => {
+            l(c, &[(9.0, 3.5), (9.0, 20.5)]);
+            l(c, &[(12.5, 7.0), (20.0, 7.0), (20.0, 17.0), (12.5, 17.0)]);
+        }
+        Icon::Behind => {
+            l(c, &[(15.0, 3.5), (15.0, 20.5)]);
+            l(c, &[(11.5, 7.0), (4.0, 7.0), (4.0, 17.0), (11.5, 17.0)]);
+        }
+        Icon::Pause => {
+            l(c, &[(9.0, 6.5), (9.0, 17.5)]);
+            l(c, &[(15.0, 6.5), (15.0, 17.5)]);
+        }
+        Icon::Undo => {
+            l(c, &[(8.5, 5.0), (4.5, 9.0), (8.5, 13.0)]);
+            l(c, &[(4.5, 9.0), (14.0, 9.0)]);
+            arc(c, 14.0, 13.5, 4.5, -90.0, 90.0);
+            l(c, &[(14.0, 18.0), (9.0, 18.0)]);
+        }
+        Icon::Redo => {
+            l(c, &[(15.5, 5.0), (19.5, 9.0), (15.5, 13.0)]);
+            l(c, &[(19.5, 9.0), (10.0, 9.0)]);
+            arc(c, 10.0, 13.5, 4.5, 90.0, 270.0);
+            l(c, &[(10.0, 18.0), (15.0, 18.0)]);
+        }
+        Icon::Plus => {
+            l(c, &[(12.0, 5.0), (12.0, 19.0)]);
+            l(c, &[(5.0, 12.0), (19.0, 12.0)]);
+        }
+        Icon::Text => {
+            l(c, &[(5.0, 8.0), (5.0, 5.0), (19.0, 5.0), (19.0, 8.0)]);
+            l(c, &[(12.0, 5.0), (12.0, 19.0)]);
+            l(c, &[(9.5, 19.0), (14.5, 19.0)]);
+        }
+        Icon::Smile => {
+            arc(c, 12.0, 12.0, 8.5, 0.0, 360.0);
+            arc(c, 12.0, 12.5, 4.3, 20.0, 160.0);
+            arc(c, 9.0, 9.7, 0.6, 0.0, 360.0);
+            arc(c, 15.0, 9.7, 0.6, 0.0, 360.0);
         }
         Icon::Trash => {
             l(c, &[(4.5, 7.0), (19.5, 7.0)]);

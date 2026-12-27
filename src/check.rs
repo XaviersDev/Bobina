@@ -191,14 +191,14 @@ pub fn cut(args: &[String]) -> i32 {
         let p = |a: usize, b: usize| Piece { src: 0, frames: a..b };
         let mut pix = tiny_skia::Pixmap::new(400, 120).unwrap();
         pix.fill(tiny_skia::Color::from_rgba8(255, 22, 34, 128));
-        let sheets = [Sheet { time: 1.3..1.9, x: 200, y: 100, pix }];
+        let sheets = [Sheet { time: 0.6..0.9, x: 200, y: 100, pix }];
         let jobs = [
-            ("cut 3 s", vec![p(at(5.35), at(8.42))], false),
-            ("two pieces", vec![p(at(5.35), at(6.8)), p(at(long / 2.0 + 0.4), at(long / 2.0 + 2.1))], false),
-            ("drawn", vec![p(at(5.35), at(8.42))], true),
-            ("all but the start", vec![p(at(1.5), n)], false),
+            ("cut 3 s", vec![p(at(1.35), at(3.42))], false),
+            ("two pieces", vec![p(at(0.35), at(1.8)), p(at(long / 2.0 + 0.4), at(long / 2.0 + 1.6))], false),
+            ("drawn", vec![p(at(1.35), at(3.42))], true),
+            ("all but the start", vec![p(at(0.55), n)], false),
         ];
-        let films = [s];
+        let films = [Arc::new(s)];
         for (name, pieces, drawn) in jobs {
             let t = Instant::now();
             let sheets = if drawn { &sheets[..] } else { &[] };
@@ -215,4 +215,147 @@ pub fn cut(args: &[String]) -> i32 {
     let _ = writeln!(out, "{r:?}");
     let _ = std::fs::write(to.join("cut.txt"), out);
     r.is_err() as i32
+}
+
+/// Goes through the page for cutting without a window and leaves pictures of it: `--check-desk folder film film..`.
+pub fn desk(args: &[String]) -> i32 {
+    use crate::edit::{self, desk::*, look, source::Source, write::Progress};
+    use crate::gfx::{Canvas, Fonts, RED};
+    use windows::Win32::Foundation::HWND;
+    let Some(to) = args.first().map(PathBuf::from) else { return 1 };
+    let _ = std::fs::create_dir_all(&to);
+    if let Ok(f) = std::fs::File::create(to.join("desk.log")) {
+        let _ = tracing_subscriber::fmt().with_writer(std::sync::Mutex::new(f)).with_ansi(false).with_max_level(tracing::Level::DEBUG).try_init();
+    }
+    unsafe {
+        let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
+    }
+    let mut out = String::new();
+    let mut run = || -> crate::error::Result<()> {
+        let t = crate::text::pick("ru");
+        let open = |n: usize| Source::open(std::path::Path::new(&args[n]));
+        let mut d = Desk::new("test".into(), open(1)?);
+        d.k = 1.25;
+        d.show = Some((edit::play::card()?, HWND::default(), 0x8000));
+        let from = Instant::now();
+        let (src, size) = (d.films[0].src.clone(), d.still_size(0));
+        let mut n = 0;
+        edit::play::stills(&src, size, &Default::default(), |f, p| {
+            d.put_still(0, f, p);
+            n += 1;
+        })?;
+        let _ = writeln!(out, "{n} small pictures in {:?}", from.elapsed());
+        let mut fonts = Fonts::default();
+        let mut shot = |d: &mut Desk, name: &str| {
+            let mut p = tiny_skia::Pixmap::new((W * 1.25) as u32, (H * 1.25) as u32).unwrap();
+            let t0 = Instant::now();
+            d.draw(&mut Canvas::new(&mut p, &mut fonts, 1.25), t, RED);
+            let took = t0.elapsed();
+            let _ = p.save_png(to.join(format!("{name}.png")));
+            took
+        };
+        let still = |d: &mut Desk, out: &mut String, what: &str| {
+            let t0 = Instant::now();
+            while d.busy() && t0.elapsed().as_secs() < 5 {
+                if let Err(e) = d.tick() {
+                    let _ = writeln!(out, "FAIL player {e:x}");
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            let _ = writeln!(out, "{what}: picture {} after {:?}", d.picture.is_some(), t0.elapsed());
+        };
+        d.jump(0.0);
+        still(&mut d, &mut out, "opened");
+        for at in [40.0, 40.5, 12.3, 70.0] {
+            d.jump(at);
+            still(&mut d, &mut out, &format!("jump to {at}"));
+        }
+        // Take out from 5 to 30 and look at how the jump goes while it plays.
+        d.jump(5.0);
+        d.key(0x53, false, false, t);
+        d.jump(30.0);
+        d.key(0x53, false, false, t);
+        d.pick = Pick::Piece(1);
+        d.key(0x2E, false, false, t);
+        d.jump(4.0);
+        still(&mut d, &mut out, "at 4");
+        d.play(true);
+        let t0 = Instant::now();
+        let (mut last, mut worst, mut count) = (Instant::now(), Duration::ZERO, 0);
+        while t0.elapsed().as_millis() < 3000 {
+            if d.tick().unwrap_or(false) {
+                worst = worst.max(last.elapsed());
+                last = Instant::now();
+                count += 1;
+            }
+            std::thread::sleep(Duration::from_millis(8));
+        }
+        let _ = writeln!(out, "played 3 s over a cut: {count} pictures, longest wait {worst:?}, now at {:.2}", d.at);
+        d.play(false);
+        still(&mut d, &mut out, "stopped");
+        let _ = writeln!(out, "drawn in {:?}", shot(&mut d, "1 cut"));
+        for (x, y) in [(870.0, 128.0)] {
+            d.down(x, y);
+            d.up(x, y, t);
+        }
+        shot(&mut d, "2 stickers");
+        d.down(850.0, 200.0);
+        d.up(850.0, 200.0, t);
+        shot(&mut d, "3 sticker");
+        let first = d.films[0].src.clone();
+        for n in 2..args.len() {
+            if edit::is_picture(std::path::Path::new(&args[n])) {
+                d.add_picture(look::picture(std::path::Path::new(&args[n]))?, t);
+            } else {
+                d.add_film(open(n)?);
+            }
+            still(&mut d, &mut out, &args[n]);
+        }
+        let _ = writeln!(out, "drawn in {:?}", shot(&mut d, "4 all"));
+        let films: Vec<_> = d.films.iter().map(|f| f.src.clone()).collect();
+        let _ = writeln!(out, "{:?} {:?}", d.plan.pieces, d.drawn().iter().map(|m| m.time.clone()).collect::<Vec<_>>());
+        d.rest();
+        drop(first);
+        let t0 = Instant::now();
+        let (pieces, marks, file) = (d.plan.pieces.clone(), d.drawn(), to.join("all.mp4"));
+        let r = std::thread::spawn(move || {
+            unsafe {
+                let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED);
+            }
+            edit::export(&films, &pieces, &marks, "", &file, &Progress::default())
+        })
+        .join();
+        let _ = writeln!(out, "written: {r:?} in {:?}, {:.2} s of film", t0.elapsed(), d.len());
+        Ok(())
+    };
+    let r = run();
+    let _ = writeln!(out, "{r:?}");
+    let _ = std::fs::write(to.join("desk.txt"), out);
+    r.is_err() as i32
+}
+
+/// Records a few seconds in every codec and cuts them: `--check-own folder`.
+pub fn own(args: &[String]) -> i32 {
+    let Some(to) = args.first().map(PathBuf::from) else { return 1 };
+    let mut bad = 0;
+    for codec in Codec::ALL {
+        let file = to.join(format!("{}.mp4", codec.label()));
+        let _ = std::fs::create_dir_all(&to);
+        let c = Arc::new(Controls::default());
+        c.sound.store(100, Ordering::Relaxed);
+        let (tx, rx) = crossbeam_channel::unbounded();
+        let cfg = Settings { codec, format: Format::Mp4, fps: 90, mbps: 80, ..Default::default() };
+        let Ok(engine) = Engine::start(cfg, c, Arc::new(move |e| drop(tx.send(e)))) else { continue };
+        engine.send(Cmd::Record(file.clone()));
+        std::thread::sleep(Duration::from_secs(5));
+        engine.send(Cmd::Stop);
+        while let Ok(e) = rx.recv_timeout(Duration::from_secs(5)) {
+            if !matches!(e, Event::Started) {
+                break;
+            }
+        }
+        engine.finish();
+        bad += cut(&[file.to_string_lossy().into_owned(), to.join(codec.label()).to_string_lossy().into_owned()]);
+    }
+    bad
 }

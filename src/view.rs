@@ -125,6 +125,9 @@ pub enum Act {
     Update,
     Folder,
     File(usize),
+    /// Cut a film: one of the list, or one that is looked for.
+    Edit(usize),
+    EditOther,
     AskDelete(usize),
     Delete(usize),
     Drag,
@@ -286,6 +289,11 @@ impl Ui {
 
     fn caption(&mut self, c: &mut Canvas) {
         self.hits.insert(0, (Area::new(0.0, 0.0, W, 56.0), Act::Drag));
+        if self.page == Page::Files {
+            let a = Area::new(220.0, 18.0, 32.0, 32.0);
+            icon(c, Icon::Cut, 236.0, 34.0, 17.0, if self.over(a) { TEXT } else { DIM });
+            self.hits.push((a, Act::EditOther));
+        }
         for (i, x, act) in [(Icon::Folder, 268.0, Act::ShowFolder), (Icon::Minimize, 300.0, Act::Minimize), (Icon::Close, 332.0, Act::Close)] {
             let a = Area::new(x - 16.0, 18.0, 32.0, 32.0);
             let col = if self.over(a) { TEXT } else { DIM };
@@ -474,7 +482,8 @@ impl Ui {
                 }
             }
             let stem = f.name.rsplit_once('.').map_or(f.name.as_str(), |s| s.0);
-            let max = if hover { 190.0 } else { 222.0 };
+            let film = crate::edit::is_film(&f.path);
+            let max = if !hover { 222.0 } else if film { 156.0 } else { 190.0 };
             c.text_fit(stem, 106.0, y + 27.0, 13.0, Weight::Medium, Align::Left, TEXT, max);
             let size = d.t.bytes(f.bytes);
             let under = f.game.as_ref().map_or(size.clone(), |g| format!("{g}, {size}"));
@@ -490,6 +499,11 @@ impl Ui {
                 let b = Area::new(W - 52.0, y + 14.0, 32.0, 32.0);
                 icon(c, Icon::Trash, b.x + 16.0, b.y + 16.0, 17.0, if self.over(b) { RED } else { DIM });
                 self.hits.push((clipped(b, v), Act::AskDelete(n)));
+                if film {
+                    let b = Area::new(W - 86.0, y + 14.0, 32.0, 32.0);
+                    icon(c, Icon::Cut, b.x + 16.0, b.y + 16.0, 17.0, if self.over(b) { TEXT } else { DIM });
+                    self.hits.push((clipped(b, v), Act::Edit(n)));
+                }
             }
         }
         c.clip(None);

@@ -16,6 +16,8 @@ pub struct Sample {
     /// When it is shown, in units of the track, counted from the start of the film.
     pub pts: i64,
     pub key: bool,
+    /// Nothing behind it leans on what came before, so that it can follow anything.
+    pub clean: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -183,7 +185,7 @@ fn track(trak: &[u8], film: u32) -> Result<Track> {
                     break 'all;
                 }
                 let n = size(samples.len());
-                samples.push(Sample { at, size: n, pts: 0, key: true });
+                samples.push(Sample { at, size: n, pts: 0, key: true, clean: true });
                 at += n as u64;
             }
         }
@@ -258,6 +260,24 @@ fn sets(rec: &[u8], codec: Codec) -> Option<(Vec<u8>, usize)> {
     Some((out, prefix as usize + 1))
 }
 
+/// Whether a whole picture of H.264 is one of the strict kind. Its head is enough to tell.
+fn clean(f: &mut File, s: &Sample, prefix: usize) -> bool {
+    let mut at = 0;
+    for _ in 0..16 {
+        let mut h = [0u8; 5];
+        let h = &mut h[..prefix + 1];
+        if at + h.len() as u64 > s.size as u64 || f.seek(SeekFrom::Start(s.at + at)).is_err() || f.read_exact(h).is_err() {
+            return false;
+        }
+        match h[prefix] & 31 {
+            5 => return true,
+            1..=4 => return false,
+            _ => at += prefix as u64 + h[..prefix].iter().fold(0u64, |n, b| n << 8 | *b as u64),
+        }
+    }
+    false
+}
+
 impl Source {
     pub fn open(path: &Path) -> Result<Self> {
         let index = moov(&mut File::open(path)?)?;
@@ -295,6 +315,14 @@ impl Source {
         let side = |at: usize| u16::from_be_bytes([e[at], e[at + 1]]) as u32;
         let (w, h) = (side(32), side(34));
 
+        let mut video = video;
+        if codec == Codec::H264 {
+            // Some films have whole pictures behind which a player still goes by older settings.
+            let mut f = File::open(path)?;
+            for s in video.samples.iter_mut().filter(|s| s.key) {
+                s.clean = clean(&mut f, s, prefix);
+            }
+        }
         let mut shown: Vec<u32> = (0..video.samples.len() as u32).filter(|n| video.samples[*n as usize].pts >= 0).collect();
         shown.sort_by_key(|n| video.samples[*n as usize].pts);
         if shown.is_empty() {
@@ -355,6 +383,34 @@ impl Source {
     }
 }
 
+/// Whether a picture of AV1 brings along what is needed to begin with it.
+pub fn starts(d: &[u8]) -> bool {
+    let mut at = 0;
+    while let Some(head) = d.get(at) {
+        match head >> 3 & 15 {
+            1 => return true,
+            3 | 4 | 6 => return false,
+            _ => {}
+        }
+        // Without a length it is the last one.
+        if head & 2 == 0 {
+            return false;
+        }
+        at += 1 + (head >> 2 & 1) as usize;
+        let (mut n, mut shift) = (0usize, 0);
+        while let Some(b) = d.get(at) {
+            at += 1;
+            n |= ((b & 127) as usize) << shift;
+            shift += 7;
+            if b & 128 == 0 || shift > 28 {
+                break;
+            }
+        }
+        at += n;
+    }
+    false
+}
+
 /// From lengths to start codes.
 pub fn with_codes(d: &[u8], prefix: usize) -> Vec<u8> {
     let mut out = Vec::with_capacity(d.len() + 16);
@@ -377,4 +433,26 @@ pub fn with_lengths(d: &[u8], prefix: usize) -> Vec<u8> {
         out.extend_from_slice(n);
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_picture_of_av1_is_looked_into() {
+        // The mark between pictures, then the sequence, then a frame; and one without the sequence.
+        assert!(starts(&[0x12, 0, 0x0A, 2, 7, 8, 0x32, 1, 5]));
+        assert!(!starts(&[0x12, 0, 0x32, 1, 5]));
+        assert!(!starts(&[]));
+    }
+
+    #[test]
+    fn lengths_and_start_codes_say_the_same() {
+        let d = [0, 0, 0, 2, 0x65, 1, 0, 0, 0, 1, 9];
+        let c = with_codes(&d, 4);
+        assert_eq!(c, [0, 0, 0, 1, 0x65, 1, 0, 0, 0, 1, 9]);
+        assert_eq!(with_lengths(&c, 4), d);
+        assert_eq!(with_lengths(&c, 2), [0, 2, 0x65, 1, 0, 1, 9]);
+    }
 }

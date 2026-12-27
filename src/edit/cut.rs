@@ -27,7 +27,7 @@ impl Part {
 /// The parts for the frames `want`, of which those in `drawn` get something drawn on them.
 pub fn plan(s: &Source, want: Range<usize>, drawn: &[Range<usize>]) -> Vec<Part> {
     let mut out: Vec<Part> = Vec::new();
-    let mut make = |out: &mut Vec<Part>, r: Range<usize>| {
+    let make = |out: &mut Vec<Part>, r: Range<usize>| {
         if r.is_empty() {
             return;
         }
@@ -67,7 +67,7 @@ fn longest(s: &Source, want: Range<usize>) -> Option<Part> {
     let (first, begin) = s.shown[want.clone()]
         .iter()
         .enumerate()
-        .find(|(_, n)| s.video.samples[**n as usize].key)
+        .find(|(_, n)| s.video.samples[**n as usize].key && s.video.samples[**n as usize].clean)
         .map(|(i, n)| (*n as usize, want.start + i))?;
     // A copy may end where all that was decoded so far has been shown, without a gap.
     let (mut count, mut high, mut best) = (0, begin, None);
@@ -111,7 +111,7 @@ pub mod tests {
 
     /// `order` is when each decoded frame is shown, `keys` which of them are whole pictures.
     pub fn film(order: &[i64], keys: &[usize]) -> Source {
-        let samples: Vec<_> = order.iter().enumerate().map(|(n, p)| Sample { at: n as u64 * 10, size: 10, pts: *p, key: keys.contains(&n) }).collect();
+        let samples: Vec<_> = order.iter().enumerate().map(|(n, p)| Sample { at: n as u64 * 10, size: 10, pts: *p, key: keys.contains(&n), clean: true }).collect();
         let mut shown: Vec<u32> = (0..order.len() as u32).filter(|n| order[*n as usize] >= 0).collect();
         shown.sort_by_key(|n| order[*n as usize]);
         let mut rank = vec![NEVER; order.len()];
@@ -186,6 +186,15 @@ pub mod tests {
                 assert_eq!(at, b);
             }
         }
+    }
+
+    #[test]
+    fn a_copy_begins_only_where_nothing_older_is_needed() {
+        let order: Vec<i64> = (0..300).collect();
+        let mut f = film(&order, &[0, 60, 120, 180, 240]);
+        f.video.samples[60].clean = false;
+        assert_eq!(plan(&f, 50..200, &[]), [Part::Make(50..120), copy(120..200, 120..200)]);
+        assert_eq!(plan(&f, 0..200, &[]), [copy(0..200, 0..200)]);
     }
 
     #[test]
