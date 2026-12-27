@@ -67,13 +67,13 @@ pub struct Keys {
 
 impl Default for Keys {
     fn default() -> Self {
-        // The same as in NVIDIA's overlay, so nothing has to be learnt again.
+        // The same as in NVIDIA's overlay, so nothing has to be learnt again. Only the microphone has a handier one.
         Self {
             panel: "Alt+Z".into(),
             record: "Alt+F9".into(),
             save: "Alt+F10".into(),
             shot: "Alt+F1".into(),
-            mic: "Ctrl+Alt+Num-".into(),
+            mic: "Alt+M".into(),
             replay: "Alt+Shift+F10".into(),
             stats: "Alt+R".into(),
         }
@@ -236,6 +236,10 @@ impl Settings {
         }
         if self.size != 0 {
             self.size = self.size.clamp(240, 4320);
+        }
+        // Up to version 0.3 this was what it came with.
+        if self.keys.mic == "Ctrl+Alt+Num-" && !crate::view::KeyId::ALL.iter().any(|k| self.keys.get(*k) == "Alt+M") {
+            self.keys.mic = "Alt+M".into();
         }
         if self.folder.as_os_str().is_empty() {
             self.folder = Self::default().folder;

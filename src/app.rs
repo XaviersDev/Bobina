@@ -63,12 +63,44 @@ const FRESH: Duration = Duration::from_secs(5);
 const NAV: [(i32, VIRTUAL_KEY); 6] =
     [(100, VK_UP), (101, VK_DOWN), (102, VK_RETURN), (103, VK_ESCAPE), (104, VK_LEFT), (105, VK_RIGHT)];
 
+/// Added to those numbers for the same keys while Alt is still held down from opening the panel.
+const WITH_ALT: i32 = 10;
+
 type Thumb = (u64, usize, Option<Pixmap>);
 
 struct Layer {
     hwnd: HWND,
     pix: Pixmap,
     hidden: bool,
+}
+
+/// Lies over the game while the overlay is open. The pointer, which games hide over their own window, is to be
+/// seen on it, and a click beside the overlay closes it instead of going to the game.
+struct Veil(HWND);
+
+impl Veil {
+    fn new(r: RECT, hidden: bool) -> Option<Self> {
+        let ex = WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW;
+        unsafe {
+            let (w, h) = (r.right - r.left, r.bottom - r.top);
+            let v = Self(CreateWindowExW(ex, w!("BobinaVeil"), w!(""), WS_POPUP, r.left, r.top, w, h, None, None, GetModuleHandleW(None).ok()?, None).ok()?);
+            // The least that still takes the mouse; it cannot be seen.
+            SetLayeredWindowAttributes(v.0, COLORREF(0), 1, LWA_ALPHA).ok()?;
+            if hidden {
+                let _ = SetWindowDisplayAffinity(v.0, WDA_EXCLUDEFROMCAPTURE);
+            }
+            let _ = SetWindowPos(v.0, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            Some(v)
+        }
+    }
+}
+
+impl Drop for Veil {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = DestroyWindow(self.0);
+        }
+    }
 }
 
 /// What the badges show and how: replay, recording, microphone, corner, colour.
@@ -94,6 +126,7 @@ pub struct App {
     /// Settings of the picture changed during a recording: the replay restarts once it ends.
     stale: bool,
     panel: Option<(Layer, Panel)>,
+    veil: Option<Veil>,
     /// Where the overlay was opened, and when.
     spot: Place,
     opened: Instant,
@@ -512,6 +545,11 @@ impl App {
         if let Some((l, _)) = &mut self.panel {
             l.hide(recording);
         }
+        if let Some(v) = &self.veil {
+            unsafe {
+                let _ = SetWindowDisplayAffinity(v.0, if recording { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE });
+            }
+        }
         for l in self.note.iter_mut().chain(self.badge.as_mut().map(|b| &mut b.0)).chain(self.stats.as_mut().map(|s| &mut s.0)) {
             l.hide(any);
         }
@@ -765,13 +803,18 @@ impl App {
             self.reload();
         }
         let Some(mut l) = Layer::new(w!("BobinaPanel"), true) else { return };
-        l.hide(self.set.hide && self.st.recording);
+        let hidden = self.set.hide && self.st.recording;
+        l.hide(hidden);
         self.panel = Some((l, Panel::new()));
         self.spot = monitor();
+        self.veil = Veil::new(self.spot.all, hidden);
         self.opened = Instant::now();
         for (id, k) in NAV {
             unsafe {
-                let _ = RegisterHotKey(self.hwnd, id, HOT_KEY_MODIFIERS(0), k.0 as u32);
+                // Only walking through the rows goes on as long as the key is held.
+                let once = if matches!(k, VK_UP | VK_DOWN) { HOT_KEY_MODIFIERS(0) } else { MOD_NOREPEAT };
+                let _ = RegisterHotKey(self.hwnd, id, once, k.0 as u32);
+                let _ = RegisterHotKey(self.hwnd, id + WITH_ALT, once | MOD_ALT, k.0 as u32);
             }
         }
         self.slide(true);
@@ -784,7 +827,9 @@ impl App {
         }
         for (id, _) in NAV {
             keys::unregister(self.hwnd, id);
+            keys::unregister(self.hwnd, id + WITH_ALT);
         }
+        self.veil = None;
         self.slide(false);
         self.panel = None;
         self.timer();
@@ -958,7 +1003,7 @@ impl App {
         if self.held == Some(id) {
             return;
         }
-        let nav = NAV.iter().find(|n| n.0 == id).map(|n| n.1);
+        let nav = NAV.iter().find(|n| n.0 == id || n.0 + WITH_ALT == id).map(|n| n.1);
         if !matches!(nav, Some(VK_UP | VK_DOWN)) {
             self.held = Some(id);
             self.held_key = vk;
@@ -1551,6 +1596,12 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             with(|a| {
                 a.look();
                 a.spot = monitor();
+                if a.veil.take().is_some() {
+                    a.veil = Veil::new(a.spot.all, a.set.hide && a.st.recording);
+                    if let Some((l, _)) = &a.panel {
+                        l.raise();
+                    }
+                }
                 a.badges(true);
                 a.draw_stats();
                 a.draw_panel();
@@ -1610,6 +1661,23 @@ unsafe extern "system" fn panel_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
     }
 }
 
+unsafe extern "system" fn veil_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    match msg {
+        WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
+        WM_ERASEBKGND => {
+            let mut r = RECT::default();
+            let _ = GetClientRect(hwnd, &mut r);
+            FillRect(HDC(wp.0 as _), &r, HBRUSH(GetStockObject(BLACK_BRUSH).0));
+            LRESULT(1)
+        }
+        WM_LBUTTONUP | WM_RBUTTONUP => {
+            with(App::close_panel);
+            LRESULT(0)
+        }
+        _ => DefWindowProcW(hwnd, msg, wp, lp),
+    }
+}
+
 unsafe extern "system" fn layer_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     DefWindowProcW(hwnd, msg, wp, lp)
 }
@@ -1620,7 +1688,7 @@ pub fn run(hidden: bool) -> windows::core::Result<()> {
         let inst = GetModuleHandleW(None)?;
         let icon = LoadIconW(inst, PCWSTR(1 as _)).or_else(|_| LoadIconW(None, IDI_APPLICATION))?;
         type Proc = unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT;
-        for (name, proc) in [(CLASS, main_proc as Proc), (w!("BobinaPanel"), panel_proc as Proc), (w!("BobinaLayer"), layer_proc as Proc)] {
+        for (name, proc) in [(CLASS, main_proc as Proc), (w!("BobinaPanel"), panel_proc as Proc), (w!("BobinaVeil"), veil_proc as Proc), (w!("BobinaLayer"), layer_proc as Proc)] {
             RegisterClassExW(&WNDCLASSEXW {
                 cbSize: size_of::<WNDCLASSEXW>() as u32,
                 lpfnWndProc: Some(proc),
@@ -1672,6 +1740,7 @@ pub fn run(hidden: bool) -> windows::core::Result<()> {
             controls: Arc::new(Controls::default()),
             stale: false,
             panel: None,
+            veil: None,
             spot: Place::default(),
             opened: Instant::now(),
             note: None,

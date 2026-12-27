@@ -111,3 +111,29 @@ pub fn verify_media_file(path: &Path) -> Result<MediaVerifyResult> {
         res
     }
 }
+
+/// How many frames of an MP4 a player can start from.
+pub fn seek_points(path: &Path) -> Option<u32> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(path).ok()?;
+    let end = f.metadata().ok()?.len();
+    let mut at = 0u64;
+    while at + 16 <= end {
+        let mut h = [0u8; 16];
+        f.seek(SeekFrom::Start(at)).ok()?;
+        f.read_exact(&mut h).ok()?;
+        let size = match u32::from_be_bytes(h[..4].try_into().ok()?) {
+            1 => u64::from_be_bytes(h[8..].try_into().ok()?),
+            n => n as u64,
+        };
+        if &h[4..8] == b"moov" {
+            let mut v = Vec::new();
+            f.seek(SeekFrom::Start(at)).ok()?;
+            f.take(size).read_to_end(&mut v).ok()?;
+            let n = v.windows(4).position(|w| w == b"stss")? + 8;
+            return Some(u32::from_be_bytes(v.get(n..n + 4)?.try_into().ok()?));
+        }
+        at += size.max(8);
+    }
+    None
+}

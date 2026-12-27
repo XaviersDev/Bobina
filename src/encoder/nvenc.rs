@@ -105,7 +105,7 @@ impl NvencEncoder {
                 return Err(Error::CodecUnsupported(config.codec.label()));
             }
 
-            let gop_frames = (config.fps.max(1) * 2).max(15);
+            let gop_frames = config.fps.max(15);
             let mut encode_cfg = preset_cfg.presetCfg;
             encode_cfg.version = profile.config_ver;
             encode_cfg.gopLength = gop_frames;
@@ -121,6 +121,10 @@ impl NvencEncoder {
             encode_cfg.rcParams.targetQuality = quality(config.codec);
             // Two passes and adaptive quantization stay off: either takes 35 MB of video memory.
 
+            // Without this only the first frame is one that a player can start from: the presets ask for whole
+            // pictures now and then, but not for ones that nothing before them is needed for.
+            let at = if config.codec == Codec::H264 { 8 } else { 20 };
+            encode_cfg.encodeCodecConfig.bytes[at..at + 4].copy_from_slice(&gop_frames.to_le_bytes());
             // One reference image. More are hardly ever used, and each takes video memory: 10 MB at 60 fps, 50 at 240.
             let at = if config.codec == Codec::H264 { 60 } else { 32 };
             encode_cfg.encodeCodecConfig.bytes[at..at + 4].copy_from_slice(&1u32.to_le_bytes());

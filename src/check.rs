@@ -4,7 +4,7 @@ use crate::audio::Controls;
 use crate::encoder::{cards, open_gpu, Card, NVIDIA};
 use crate::engine::{Cmd, Engine, Event};
 use crate::settings::{Codec, Format, Settings};
-use crate::storage::verify::verify_media_file;
+use crate::storage::verify::{seek_points, verify_media_file};
 use std::fmt::Write;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
@@ -137,8 +137,10 @@ pub fn run(report: Option<PathBuf>) -> i32 {
                 Event::Stopped(Ok(p)) | Event::Saved(Ok(p)) => match verify_media_file(&p) {
                     Ok(v) => {
                         let len = std::fs::metadata(&p).map_or(0, |m| m.len());
-                        let ok = v.samples_read > 3 && v.audio_samples_read > 3;
-                        line(ok, format!("{name}: {}x{} picture {} sound {} {} KB {}", v.width, v.height, v.samples_read, v.audio_samples_read, len >> 10, p.file_name().unwrap().to_string_lossy()));
+                        // Four and a half seconds with one a second.
+                        let points = seek_points(&p);
+                        let ok = v.samples_read > 3 && v.audio_samples_read > 3 && points.is_none_or(|n| n >= 4);
+                        line(ok, format!("{name}: {}x{} picture {} sound {} seek {points:?} {} KB {}", v.width, v.height, v.samples_read, v.audio_samples_read, len >> 10, p.file_name().unwrap().to_string_lossy()));
                     }
                     // Windows may lack a decoder or a reader for the container; the file itself exists.
                     Err(e) => line(false, format!("{name}: {e}")),

@@ -179,7 +179,13 @@ struct Video {
     ready: Vec<EncodedPacket>,
     size: (u32, u32, i32),
     drawn: bool,
+    /// When the last key frame came.
+    keyed: u64,
 }
+
+/// A key frame comes every second. Should an encoder forget, it is reminded after this time: without them a
+/// file cannot be wound and the replay cannot let go of what is old.
+const REMIND: u64 = 15_000_000;
 
 impl Video {
     fn open(cfg: &Settings) -> Result<Self> {
@@ -202,7 +208,7 @@ impl Video {
             },
         )?;
         tracing::info!("video {w}x{h} {} fps {} Mbps {}", cfg.fps, cfg.mbps, enc.config().codec.label());
-        Ok(Self { gpu, screen, enc, ready: Vec::new(), size, drawn: false })
+        Ok(Self { gpu, screen, enc, ready: Vec::new(), size, drawn: false, keyed: 0 })
     }
 
     /// Hands a new image to the encoder, if there is one.
@@ -229,7 +235,18 @@ impl Video {
         if !self.drawn {
             return Ok(false);
         }
-        self.enc.encode(pts, key, &mut self.ready)?;
+        let late = pts.saturating_sub(self.keyed) > REMIND;
+        if late {
+            self.keyed = pts;
+        }
+        self.enc.encode(pts, key || late, &mut self.ready)?;
+        for p in &self.ready {
+            if p.is_keyframe {
+                self.keyed = self.keyed.max(p.pts_100ns);
+            } else {
+                self.screen.weighed(p.data.len());
+            }
+        }
         out.extend(self.ready.drain(..).map(|p| Packet { track: 0, key: p.is_keyframe, pts: p.pts_100ns, data: p.data }));
         Ok(true)
     }

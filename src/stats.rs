@@ -1,7 +1,9 @@
 //! Frame rate, load and temperature. All of it is what Windows counts anyway: nothing is put into the
 //! game, and no administrator rights are needed.
 
+use crate::capture::guard::THROUGH;
 use crate::encoder::cards;
+use std::sync::atomic::Ordering;
 use std::time::Instant;
 use windows::Wdk::Graphics::Direct3D::*;
 use windows::Win32::Foundation::*;
@@ -101,9 +103,11 @@ impl Stats {
     }
 
     fn count(&self) -> u64 {
+        // Led through the compositor, the game counts nothing itself; the screen changes once with every frame of it.
+        let own = self.process.filter(|_| !THROUGH.load(Ordering::Relaxed));
         let screens = self.luids.iter().flat_map(|l| (0..SOURCES).map(move |s| (*l, s)));
         screens
-            .filter_map(|(l, s)| match self.process {
+            .filter_map(|(l, s)| match own {
                 Some(h) => query(D3DKMT_QUERYSTATISTICS_PROCESS_VIDPNSOURCE, l, h, s).map(|r| unsafe { r.ProcessVidPnSourceInformation.Frame }),
                 None => query(D3DKMT_QUERYSTATISTICS_VIDPNSOURCE, l, HANDLE::default(), s)
                     .map(|r| unsafe { r.VidPnSourceInformation.GlobalInformation.Frame }),

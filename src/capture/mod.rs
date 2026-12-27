@@ -1,18 +1,18 @@
 pub mod display;
 mod bridge;
 mod dxgi;
+pub mod guard;
 pub mod pointer;
 pub mod tone;
 mod wgc;
 
 use crate::encoder::{Gpu, NVIDIA};
 use crate::error::{Error, Result};
-use crate::stats::Stats;
 use bridge::Bridge;
 pub use dxgi::texture;
+use guard::Guard;
 use display::{find_adapter_by_luid, find_display, luid_eq, DisplayInfo};
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Weak};
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_UNKNOWN, D3D_FEATURE_LEVEL_11_0};
@@ -42,15 +42,6 @@ struct Live {
     bridge: Option<Bridge>,
 }
 
-/// Between a screen in use and the thread that watches it.
-#[derive(Default)]
-struct News {
-    /// How many images came.
-    images: AtomicU32,
-    /// Graphics Capture has to go: 1 for now, 2 for good.
-    leave: AtomicU32,
-}
-
 /// The image of one screen, as textures on the encoder's device.
 ///
 /// There are two ways to it. Graphics Capture gets by with one image in video memory where Desktop
@@ -69,7 +60,7 @@ pub struct Screen {
     /// Desktop Duplication did not.
     no_dup: bool,
     retry: Instant,
-    news: Arc<News>,
+    guard: Guard,
     pub w: u32,
     pub h: u32,
     pub turn: i32,
@@ -85,36 +76,6 @@ fn exclusive() -> bool {
 fn enough(info: &DisplayInfo, fps: u32) -> bool {
     // 119.88 Hz is told as 119.
     fps > 0 && info.hz + 1 >= fps * 2 && !exclusive() && !tone::hdr_screen(info)
-}
-
-/// Graphics Capture falls silent instead of failing, so it is watched from the side.
-fn watch(was: DisplayInfo, fps: u32, news: Weak<News>) {
-    std::thread::spawn(move || {
-        let mut stats = None;
-        let (mut images, mut short) = (0, 0);
-        for n in 1u32.. {
-            std::thread::sleep(Duration::from_millis(300));
-            let Some(news) = news.upgrade() else { return };
-            let same = |i: DisplayInfo| i.width == was.width && i.height == was.height && i.hmonitor == was.hmonitor && enough(&i, fps);
-            if exclusive() || n % 10 == 0 && !find_display(&was.device_name).is_ok_and(same) {
-                return news.leave.store(1, Ordering::Relaxed);
-            }
-            if n % 7 != 0 {
-                continue;
-            }
-            // What the program in front draws has to arrive here, as far as the video wants it.
-            let drawn = stats.get_or_insert_with(Stats::new).as_mut().and_then(|s| s.pace());
-            let now = news.images.load(Ordering::Relaxed);
-            let got = now.wrapping_sub(images) as f32 / 2.1;
-            images = now;
-            let lost = drawn.is_some_and(|d| got < d.min(fps as f32) * 0.85 - 2.0);
-            short = if lost { short + 1 } else { 0 };
-            if short >= 3 {
-                tracing::info!("{got:.0} images a second of {drawn:?}");
-                return news.leave.store(2, Ordering::Relaxed);
-            }
-        }
-    });
 }
 
 pub fn make_device(info: &DisplayInfo) -> Result<(ID3D11Device, ID3D11DeviceContext)> {
@@ -141,10 +102,11 @@ impl Screen {
             name: name.to_string(),
             live: None,
             fps,
-            no_wgc: false,
+            // What goes through the compositor comes too unevenly for a single image in store.
+            no_wgc: guard::needed(),
             no_dup: false,
             retry: Instant::now(),
-            news: Default::default(),
+            guard: Guard::new(fps),
             w: 0,
             h: 0,
             turn: 1,
@@ -196,13 +158,17 @@ impl Screen {
         let kind = if matches!(way, Way::Wgc(_)) { "graphics capture" } else { "duplication" };
         tracing::info!("screen {} {w}x{h} turn {turn} same card {same}, {kind}", info.device_name);
         (self.w, self.h, self.turn) = (w, h, turn);
-        // New for every opening: the watcher of the last one has nothing to say any more.
-        self.news = Default::default();
-        if matches!(way, Way::Wgc(_)) && !self.no_dup {
-            watch(info, self.fps, Arc::downgrade(&self.news));
-        }
+        *self.guard.0.light.lock().unwrap() = (matches!(way, Way::Wgc(_)) && !self.no_dup).then_some(info);
         self.live = Some(Live { way, bridge });
         Ok(())
+    }
+
+    /// Told of every frame of the video but the key frames: how large it came out.
+    pub fn weighed(&self, bytes: usize) {
+        let mut v = self.guard.0.sizes.lock().unwrap();
+        if v.len() < 1000 {
+            v.push(bytes as u32);
+        }
     }
 
     /// Signalled when an image has come, if this can be told.
@@ -215,9 +181,9 @@ impl Screen {
 
     /// Hands the newest image to `take`. False if nothing is new.
     pub fn grab(&mut self, gpu: &Gpu, pointer: bool, wait: u32, take: Take) -> Result<bool> {
-        let leave = self.news.leave.swap(0, Ordering::Relaxed);
+        let leave = self.guard.0.leave.swap(0, Ordering::Relaxed);
         if leave > 0 {
-            tracing::info!("graphics capture ends: {leave}");
+            tracing::info!("capture anew: {leave}");
             self.no_wgc |= leave == 2;
             self.live = None;
         }
@@ -233,9 +199,8 @@ impl Screen {
         };
         // What goes wrong with the taker is no fault of the screen.
         let mut fault = None;
-        let (bridge, news) = (&mut l.bridge, &self.news);
+        let bridge = &mut l.bridge;
         let mut pass = |i: &Image| {
-            news.images.fetch_add(1, Ordering::Relaxed);
             let carried;
             let i = match bridge {
                 Some(b) => {

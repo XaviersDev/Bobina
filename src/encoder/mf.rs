@@ -123,7 +123,7 @@ impl MfEncoder {
         set(&CODECAPI_AVEncCommonMeanBitRate, bps / 10 * 7);
         set(&CODECAPI_AVEncCommonMaxBitRate, bps);
         set(&CODECAPI_AVEncCommonBufferSize, bps);
-        set(&CODECAPI_AVEncMPVGOPSize, (config.fps * 2).max(15));
+        set(&CODECAPI_AVEncMPVGOPSize, config.fps.max(15));
         set(&CODECAPI_AVEncMPVDefaultBPictureCount, 0);
 
         let pair = |a: u32, b: u32| (a as u64) << 32 | b as u64;

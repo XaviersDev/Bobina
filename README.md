@@ -28,10 +28,10 @@ Screen recorder with instant replay for Windows. Written in Rust. NVIDIA, AMD an
 | Replay | Alt Shift F10 |
 | Save replay | Alt F10 |
 | Screenshot | Alt F1 |
-| Microphone | Ctrl Alt Num- |
+| Microphone | Alt M |
 | Statistics | Alt R |
 
-They are the same as in the NVIDIA overlay. If that is on, Bobina says so and offers to turn it off. NVIDIA App turns it back on.
+Except for the microphone they are the same as in the NVIDIA overlay. If that is on, Bobina says so and offers to turn it off. NVIDIA App turns it back on.
 
 ## Building
 
