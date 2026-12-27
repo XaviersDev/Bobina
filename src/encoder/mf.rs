@@ -163,7 +163,7 @@ impl MfEncoder {
         at.SetUINT32(&MF_SA_D3D11_BINDFLAGS, (D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_VIDEO_ENCODER.0) as u32)?;
         surfaces.InitializeSampleAllocatorEx(3, SURFACES, &at, &input)?;
 
-        let converter = Converter::new(&gpu.device, &gpu.context, config.input_width, config.input_height, w, h, config.turn)?;
+        let converter = Converter::new(&gpu.device, &gpu.context, (config.input_width, config.input_height), (w, h), config.turn);
         mft.ProcessMessage(MFT_MESSAGE_NOTIFY_BEGIN_STREAMING, 0)?;
         mft.ProcessMessage(MFT_MESSAGE_NOTIFY_START_OF_STREAM, 0)?;
         let mut e = Self {
@@ -188,7 +188,7 @@ impl MfEncoder {
 
     pub fn set_input(&mut self, gpu: &Gpu, w: u32, h: u32, turn: i32) -> Result<()> {
         let c = &mut self.config;
-        self.converter = Converter::new(&gpu.device, &gpu.context, w, h, c.width, c.height, turn)?;
+        self.converter = Converter::new(&gpu.device, &gpu.context, (w, h), (c.width, c.height), turn);
         (c.input_width, c.input_height, c.turn) = (w, h, turn);
         Ok(())
     }

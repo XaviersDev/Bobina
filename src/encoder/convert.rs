@@ -1,3 +1,4 @@
+use super::fine::Fine;
 use super::NVIDIA;
 use crate::capture::{pointer::baked, texture, Image};
 use crate::error::{Error, Result};
@@ -7,24 +8,20 @@ use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::DXGI_RATIONAL;
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
 
-/// GPU-side D3D11 Video Processor performing BGRA -> NV12 conversion and optional scaling
-/// entirely on the NVIDIA GPU (zero CPU pixel conversion).
+/// Turns images of the screen into the encoder's colours and size, all on the card.
 pub struct Converter {
-    video_device: ID3D11VideoDevice,
-    video_context: ID3D11VideoContext,
-    enumerator: ID3D11VideoProcessorEnumerator,
-    processor: ID3D11VideoProcessor,
+    fine: Option<Fine>,
+    /// The driver's own way, where a shader will not do.
+    plain: Option<Plain>,
     device: ID3D11Device,
     context: ID3D11DeviceContext,
+    turn: i32,
     /// Where the picture goes: the source size and the area of the output.
     from: (i32, i32),
     to: RECT,
     whole: RECT,
     /// Whether the pointer may be drawn on a piece of the screen instead of a copy of all of it.
-    /// NVIDIA's result is the same to the pixel if the size stays; with others or scaling it is not.
     piecewise: bool,
-    in_views: Vec<(ID3D11Texture2D, ID3D11VideoProcessorInputView)>,
-    out_views: Vec<(usize, ID3D11VideoProcessorOutputView)>,
     /// A piece of the screen for the pointer to be drawn on.
     patch: Option<(ID3D11Texture2D, i32, i32)>,
     /// The whole screen, only where a piece will not do.
@@ -32,6 +29,16 @@ pub struct Converter {
     copies: bool,
     /// Images since the pointer was last seen.
     without: u32,
+}
+
+/// The video processor of the driver.
+struct Plain {
+    video_device: ID3D11VideoDevice,
+    video_context: ID3D11VideoContext,
+    enumerator: ID3D11VideoProcessorEnumerator,
+    processor: ID3D11VideoProcessor,
+    in_views: Vec<(ID3D11Texture2D, ID3D11VideoProcessorInputView)>,
+    out_views: Vec<(usize, ID3D11VideoProcessorOutputView)>,
 }
 
 fn nvidia(device: &ID3D11Device) -> bool {
@@ -96,15 +103,131 @@ mod tests {
 }
 
 impl Converter {
-    pub fn new(
+    pub fn new(device: &ID3D11Device, context: &ID3D11DeviceContext, from: (u32, u32), out: (u32, u32), turn: i32) -> Self {
+        Self::with(device, context, from, out, turn, 1.0)
+    }
+
+    fn with(device: &ID3D11Device, context: &ID3D11DeviceContext, from: (u32, u32), out: (u32, u32), turn: i32, spread: f32) -> Self {
+        // DXGI: 1 is upright, 2, 3 and 4 are 90, 180 and 270 degrees.
+        let side = matches!(turn, 2 | 4);
+        let fine = Fine::new(device, context, turn, spread).map_err(|e| tracing::warn!("{e}")).ok();
+        Self {
+            piecewise: turn <= 1 && from == out && (fine.is_some() || nvidia(device)),
+            fine,
+            plain: None,
+            device: device.clone(),
+            context: context.clone(),
+            turn,
+            from: (from.0 as i32, from.1 as i32),
+            to: fit(if side { (from.1, from.0) } else { from }, out),
+            whole: RECT { left: 0, top: 0, right: out.0 as i32, bottom: out.1 as i32 },
+            patch: None,
+            full: None,
+            copies: false,
+            without: 0,
+        }
+    }
+
+    /// Gives the same picture as one with the size `out`, but small, on the part `cover` of it.
+    pub fn shrinking(
         device: &ID3D11Device,
         context: &ID3D11DeviceContext,
-        in_w: u32,
-        in_h: u32,
-        out_w: u32,
-        out_h: u32,
+        from: (u32, u32),
+        out: (u32, u32),
+        small: (u32, u32),
+        cover: (f32, f32),
         turn: i32,
-    ) -> Result<Self> {
+    ) -> Self {
+        let mut c = Self::with(device, context, from, small, turn, 0.0);
+        let r = fit(if matches!(turn, 2 | 4) { (from.1, from.0) } else { from }, out);
+        let across = |v: i32| (v as f32 / out.0 as f32 * cover.0 * small.0 as f32).round() as i32;
+        let down = |v: i32| (v as f32 / out.1 as f32 * cover.1 * small.1 as f32).round() as i32;
+        c.to = RECT { left: across(r.left), top: down(r.top), right: across(r.right), bottom: down(r.bottom) };
+        c
+    }
+
+    /// Turns an image into the encoder's colours, with the pointer on it.
+    pub fn convert(&mut self, image: &Image, dst: &ID3D11Texture2D) -> Result<()> {
+        let whole = RECT { left: 0, top: 0, right: self.from.0, bottom: self.from.1 };
+        let (to, all) = (self.to, self.whole);
+        let pointer = image.pointer.as_ref();
+        self.without = if pointer.is_some() { 0 } else { self.without.saturating_add(1) };
+        if self.copies || pointer.is_some() && !self.piecewise {
+            let t = baked(&self.device, &self.context, image, &mut self.full)?;
+            let r = self.blit(&t, dst, whole, to, all);
+            if r.is_ok() || self.fine.is_none() {
+                return r;
+            }
+            self.fine = None;
+            self.copies = false;
+            self.piecewise &= nvidia(&self.device);
+            return self.convert(image, dst);
+        }
+        if self.without == 300 && self.full.take().is_some() {
+            self.forget();
+        }
+        if let Err(e) = self.blit(image.texture, dst, whole, to, all) {
+            // Should a driver refuse the screen's own texture, a copy will do. Failing that, its own way.
+            tracing::warn!("{e}");
+            self.copies = true;
+            self.forget();
+            return self.convert(image, dst);
+        }
+        let Some(p) = pointer else { return Ok(()) };
+        let Some((x, y)) = span(p.x, p.w, self.from.0).zip(span(p.y, p.h, self.from.1)) else { return Ok(()) };
+        let (w, h) = (x[1] - x[0], y[1] - y[0]);
+        let t = match &self.patch {
+            Some((t, pw, ph)) if *pw >= w && *ph >= h => t.clone(),
+            _ => {
+                let (pw, ph) = ((w.max(128) + 63) & !63, (h.max(128) + 63) & !63);
+                let t = texture(&self.device, pw as u32, ph as u32, D3D11_RESOURCE_MISC_GDI_COMPATIBLE.0 as u32)?;
+                self.patch = Some((t.clone(), pw, ph));
+                t
+            }
+        };
+        let part = D3D11_BOX { left: x[0] as u32, top: y[0] as u32, front: 0, right: x[1] as u32, bottom: y[1] as u32, back: 1 };
+        unsafe { self.context.CopySubresourceRegion(&t, 0, 0, 0, 0, image.texture, 0, Some(&part)) };
+        if let Err(e) = p.draw(&t, x[0], y[0]) {
+            tracing::warn!("pointer: {e}");
+            return Ok(());
+        }
+        self.blit(
+            &t,
+            dst,
+            RECT { left: 0, top: 0, right: w, bottom: h },
+            RECT { left: x[0], top: y[0], right: x[1], bottom: y[1] },
+            RECT { left: x[2], top: y[2], right: x[3], bottom: y[3] },
+        )
+    }
+
+    /// Scales the part `from` of a texture to the area `to`, and writes only what lies within `only`.
+    fn blit(&mut self, src: &ID3D11Texture2D, dst: &ID3D11Texture2D, from: RECT, to: RECT, only: RECT) -> Result<()> {
+        if let Some(f) = &mut self.fine {
+            return f.blit(src, dst, from, to, only, only == self.whole && to != only);
+        }
+        let plain = match &mut self.plain {
+            Some(p) => p,
+            None => {
+                let size = |v: i32| v as u32;
+                let (i, o) = ((size(self.from.0), size(self.from.1)), (size(self.whole.right), size(self.whole.bottom)));
+                self.plain.insert(Plain::new(&self.device, &self.context, i, o, self.turn)?)
+            }
+        };
+        plain.blit(src, dst, from, to, only)
+    }
+
+    fn forget(&mut self) {
+        if let Some(f) = &mut self.fine {
+            f.forget();
+        }
+        if let Some(p) = &mut self.plain {
+            p.in_views.clear();
+        }
+    }
+}
+
+impl Plain {
+    fn new(device: &ID3D11Device, context: &ID3D11DeviceContext, (in_w, in_h): (u32, u32), (out_w, out_h): (u32, u32), turn: i32) -> Result<Self> {
         unsafe {
             let video_device: ID3D11VideoDevice = device.cast().map_err(|e| {
                 Error::Driver(format!("ID3D11VideoDevice unavailable: {e}"))
@@ -144,10 +267,6 @@ impl Converter {
                     Error::Driver(format!("CreateVideoProcessor failed: {e}"))
                 })?;
 
-            // DXGI: 1 is upright, 2, 3 and 4 are 90, 180 and 270 degrees.
-            let side = matches!(turn, 2 | 4);
-            let dst_rect = fit(if side { (in_h, in_w) } else { (in_w, in_h) }, (out_w, out_h));
-            let whole = RECT { left: 0, top: 0, right: out_w as i32, bottom: out_h as i32 };
             if turn > 1 {
                 video_context.VideoProcessorSetStreamRotation(&processor, 0, true, D3D11_VIDEO_PROCESSOR_ROTATION(turn - 1));
             }
@@ -177,93 +296,10 @@ impl Converter {
             };
             video_context.VideoProcessorSetStreamColorSpace(&processor, 0, &input_color_space);
             video_context.VideoProcessorSetOutputColorSpace(&processor, &output_color_space);
-            Ok(Self {
-                video_device,
-                video_context,
-                enumerator,
-                processor,
-                device: device.clone(),
-                context: context.clone(),
-                from: (in_w as i32, in_h as i32),
-                to: dst_rect,
-                whole,
-                piecewise: turn <= 1 && (in_w, in_h) == (out_w, out_h) && nvidia(device),
-                in_views: Vec::new(),
-                out_views: Vec::new(),
-                patch: None,
-                full: None,
-                copies: false,
-                without: 0,
-            })
+            Ok(Self { video_device, video_context, enumerator, processor, in_views: Vec::new(), out_views: Vec::new() })
         }
     }
 
-    /// Gives the same picture as one with the size `out`, but small, on the part `cover` of it.
-    pub fn shrinking(
-        device: &ID3D11Device,
-        context: &ID3D11DeviceContext,
-        from: (u32, u32),
-        out: (u32, u32),
-        small: (u32, u32),
-        cover: (f32, f32),
-        turn: i32,
-    ) -> Result<Self> {
-        let mut c = Self::new(device, context, from.0, from.1, small.0, small.1, turn)?;
-        let r = fit(if matches!(turn, 2 | 4) { (from.1, from.0) } else { from }, out);
-        let across = |v: i32| (v as f32 / out.0 as f32 * cover.0 * small.0 as f32).round() as i32;
-        let down = |v: i32| (v as f32 / out.1 as f32 * cover.1 * small.1 as f32).round() as i32;
-        c.to = RECT { left: across(r.left), top: down(r.top), right: across(r.right), bottom: down(r.bottom) };
-        Ok(c)
-    }
-
-    /// Turns an image into the encoder's colours, with the pointer on it.
-    pub fn convert(&mut self, image: &Image, dst: &ID3D11Texture2D) -> Result<()> {
-        let whole = RECT { left: 0, top: 0, right: self.from.0, bottom: self.from.1 };
-        let (to, all) = (self.to, self.whole);
-        let pointer = image.pointer.as_ref();
-        self.without = if pointer.is_some() { 0 } else { self.without.saturating_add(1) };
-        if self.copies || pointer.is_some() && !self.piecewise {
-            let t = baked(&self.device, &self.context, image, &mut self.full)?;
-            return self.blit(&t, dst, whole, to, all);
-        }
-        if self.without == 300 && self.full.take().is_some() {
-            self.in_views.clear();
-        }
-        if let Err(e) = self.blit(image.texture, dst, whole, to, all) {
-            // Should a driver refuse the screen's own texture, a copy will do.
-            tracing::warn!("{e}");
-            self.copies = true;
-            self.in_views.clear();
-            return self.convert(image, dst);
-        }
-        let Some(p) = pointer else { return Ok(()) };
-        let Some((x, y)) = span(p.x, p.w, self.from.0).zip(span(p.y, p.h, self.from.1)) else { return Ok(()) };
-        let (w, h) = (x[1] - x[0], y[1] - y[0]);
-        let t = match &self.patch {
-            Some((t, pw, ph)) if *pw >= w && *ph >= h => t.clone(),
-            _ => {
-                let (pw, ph) = ((w.max(128) + 63) & !63, (h.max(128) + 63) & !63);
-                let t = texture(&self.device, pw as u32, ph as u32, D3D11_RESOURCE_MISC_GDI_COMPATIBLE.0 as u32)?;
-                self.patch = Some((t.clone(), pw, ph));
-                t
-            }
-        };
-        let part = D3D11_BOX { left: x[0] as u32, top: y[0] as u32, front: 0, right: x[1] as u32, bottom: y[1] as u32, back: 1 };
-        unsafe { self.context.CopySubresourceRegion(&t, 0, 0, 0, 0, image.texture, 0, Some(&part)) };
-        if let Err(e) = p.draw(&t, x[0], y[0]) {
-            tracing::warn!("pointer: {e}");
-            return Ok(());
-        }
-        self.blit(
-            &t,
-            dst,
-            RECT { left: 0, top: 0, right: w, bottom: h },
-            RECT { left: x[0], top: y[0], right: x[1], bottom: y[1] },
-            RECT { left: x[2], top: y[2], right: x[3], bottom: y[3] },
-        )
-    }
-
-    /// Scales the part `from` of a texture to the area `to`, and writes only what lies within `only`.
     fn blit(&mut self, src: &ID3D11Texture2D, dst: &ID3D11Texture2D, from: RECT, to: RECT, only: RECT) -> Result<()> {
         unsafe {
             let view = self.in_view(src)?;

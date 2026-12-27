@@ -66,7 +66,7 @@ impl Shade {
         Ok(Self {
             device: device.clone(),
             context: context.clone(),
-            converter: Converter::shrinking(device, context, input, out, (w, h), cover, turn)?,
+            converter: Converter::shrinking(device, context, input, out, (w, h), cover, turn),
             small: nv12(device, w, h, false)?,
             stage: nv12(device, w, h, true)?,
             waits: false,
@@ -83,9 +83,8 @@ impl Shade {
         })
     }
 
-    pub fn set_input(&mut self, w: u32, h: u32, turn: i32) -> Result<()> {
-        self.converter = Converter::shrinking(&self.device, &self.context, (w, h), self.out, (self.w as u32, self.h as u32), self.cover, turn)?;
-        Ok(())
+    pub fn set_input(&mut self, w: u32, h: u32, turn: i32) {
+        self.converter = Converter::shrinking(&self.device, &self.context, (w, h), self.out, (self.w as u32, self.h as u32), self.cover, turn);
     }
 
     /// Looks at an image. What it finds counts for the next one: by then the card is done, and nobody waits for it.

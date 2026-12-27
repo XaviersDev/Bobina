@@ -1,5 +1,6 @@
 mod convert;
 mod detect;
+mod fine;
 mod mf;
 mod nvenc;
 #[allow(non_snake_case, non_camel_case_types, dead_code)]

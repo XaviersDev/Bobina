@@ -43,15 +43,7 @@ impl NvencEncoder {
 
         let out_w = config.width & !1;
         let out_h = config.height & !1;
-        let converter = Converter::new(
-            device,
-            context,
-            config.input_width,
-            config.input_height,
-            out_w,
-            out_h,
-            config.turn,
-        )?;
+        let converter = Converter::new(device, context, (config.input_width, config.input_height), (out_w, out_h), config.turn);
 
         unsafe {
             let open_ex = fn_list.nvEncOpenEncodeSessionEx.ok_or_else(|| {
@@ -121,6 +113,10 @@ impl NvencEncoder {
             encode_cfg.rcParams.maxBitRate = bps;
             encode_cfg.rcParams.vbvBufferSize = bps;
             encode_cfg.rcParams.targetQuality = quality(config.codec);
+            if config.codec != Codec::Av1 {
+                // Colours are saved on first, and in the dark that shows as patches.
+                (encode_cfg.rcParams.cbQPIndexOffset, encode_cfg.rcParams.crQPIndexOffset) = (-6, -6);
+            }
             // Two passes and adaptive quantization stay off: either takes 35 MB of video memory. `Shade` does the
             // part of the latter that can be seen.
             let shade = Shade::new(device, context, config.codec, (config.input_width, config.input_height), (out_w, out_h), config.turn)
@@ -306,9 +302,9 @@ impl NvencEncoder {
 
     /// Frames of another size are fitted into the same video, with black bars where the shape differs.
     pub fn set_input(&mut self, device: &ID3D11Device, context: &ID3D11DeviceContext, w: u32, h: u32, turn: i32) -> Result<()> {
-        self.converter = Converter::new(device, context, w, h, self.config.width, self.config.height, turn)?;
+        self.converter = Converter::new(device, context, (w, h), (self.config.width, self.config.height), turn);
         if let Some(s) = &mut self.shade {
-            s.set_input(w, h, turn)?;
+            s.set_input(w, h, turn);
         }
         self.config.input_width = w;
         self.config.input_height = h;
