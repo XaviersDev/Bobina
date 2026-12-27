@@ -98,6 +98,45 @@ impl Mark {
         }
     }
 
+    /// Where the caret stands behind so many letters: its place in the picture of the text and its height.
+    pub fn caret(&self, fonts: &mut Fonts, tall: f32, letters: usize) -> Option<(f32, f32, f32)> {
+        let What::Text(t) = &self.what else { return None };
+        let f = Frame::new(fonts, t, (self.size * tall).max(2.0), self.style);
+        let mut left = letters;
+        for (n, (line, width)) in t.split('\n').zip(&f.widths).enumerate() {
+            let count = line.chars().count();
+            if left <= count {
+                let head: String = line.chars().take(left).collect();
+                let x = (f.w - width) / 2.0 + fonts.outline(&head, Weight::Medium, f.size).1;
+                return Some((x, f.my + f.px * n as f32, f.px));
+            }
+            left -= count + 1;
+        }
+        None
+    }
+
+    /// The other way round: how many letters stand before a place in the picture.
+    pub fn letters(&self, fonts: &mut Fonts, tall: f32, (x, y): (f32, f32)) -> usize {
+        let What::Text(t) = &self.what else { return 0 };
+        let f = Frame::new(fonts, t, (self.size * tall).max(2.0), self.style);
+        let row = (((y - f.my) / f.px).max(0.0) as usize).min(f.widths.len() - 1);
+        let lines: Vec<&str> = t.split('\n').collect();
+        let before: usize = lines[..row].iter().map(|l| l.chars().count() + 1).sum();
+        let from = (f.w - f.widths[row]) / 2.0;
+        let far = |n: &usize, fonts: &mut Fonts| {
+            let head: String = lines[row].chars().take(*n).collect();
+            (from + fonts.outline(&head, Weight::Medium, f.size).1 - x).abs()
+        };
+        let mut best = (f32::MAX, 0);
+        for n in 0..=lines[row].chars().count() {
+            let d = far(&n, fonts);
+            if d < best.0 {
+                best = (d, n);
+            }
+        }
+        before + best.1
+    }
+
     /// The same with its place in the film, both even.
     pub fn sheet(&self, fonts: &mut Fonts, (w, h): (u32, u32)) -> Option<super::render::Sheet> {
         let p = self.draw(fonts, h as f32)?;
@@ -109,13 +148,32 @@ impl Mark {
     }
 }
 
+/// The measures of a text.
+struct Frame {
+    /// Height of a line and of its letters.
+    px: f32,
+    size: f32,
+    widths: Vec<f32>,
+    my: f32,
+    w: f32,
+    h: f32,
+}
+
+impl Frame {
+    fn new(fonts: &mut Fonts, t: &str, px: f32, style: Style) -> Self {
+        let size = px * 0.82;
+        let widths: Vec<f32> = t.split('\n').map(|l| fonts.outline(l, Weight::Medium, size).1).collect();
+        let wide = widths.iter().copied().fold(0.0, f32::max);
+        // Room for the edge around the letters or the plate behind them.
+        let (mx, my) = if style == Style::Plate { (px * 0.34, px * 0.16) } else { (px * 0.14, px * 0.1) };
+        let (w, h) = ((wide + mx * 2.0).ceil().max(px * 0.3), (px * widths.len() as f32 + my * 2.0).ceil());
+        Self { px, size, widths, my, w, h }
+    }
+}
+
 fn text(fonts: &mut Fonts, t: &str, px: f32, ink: Rgba, style: Style) -> Option<Pixmap> {
-    let size = px * 0.82;
+    let Frame { size, my, w, h, .. } = Frame::new(fonts, t, px, style);
     let lines: Vec<_> = t.split('\n').map(|l| fonts.outline(l, Weight::Medium, size)).collect();
-    let wide = lines.iter().map(|l| l.1).fold(0.0, f32::max);
-    // Room for the edge around the letters or the plate behind them.
-    let (mx, my) = if style == Style::Plate { (px * 0.34, px * 0.16) } else { (px * 0.14, px * 0.1) };
-    let (w, h) = ((wide + mx * 2.0).ceil().max(px * 0.3), (px * lines.len() as f32 + my * 2.0).ceil());
     let mut p = Pixmap::new(w.min(16_000.0) as u32, h.min(16_000.0) as u32)?;
     let mut col = ink;
     if style == Style::Plate {
@@ -275,6 +333,17 @@ mod tests {
 
     fn mark(what: What, style: Style) -> Mark {
         Mark { what, time: 0.0..1.0, x: 0.5, y: 0.5, size: 0.1, ink: 0, style }
+    }
+
+    #[test]
+    fn the_caret_finds_its_letter() {
+        let mut f = Fonts::default();
+        let m = mark(What::Text("Привет\n\nhey you".into()), Style::Plate);
+        for n in 0..=15 {
+            let (x, y, h) = m.caret(&mut f, 1080.0, n).unwrap();
+            assert_eq!(m.letters(&mut f, 1080.0, (x, y + h / 2.0)), n);
+        }
+        assert!(m.caret(&mut f, 1080.0, 16).is_none());
     }
 
     #[test]

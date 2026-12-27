@@ -2038,9 +2038,10 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 Some(match on {
                     None | Some(Do::Empty | Do::Move) => IDC_ARROW,
                     Some(Do::Left(_) | Do::Right(_) | Do::Begin(_) | Do::End(_)) => IDC_SIZEWE,
+                    Some(Do::View(n)) if d.writes(n) => IDC_IBEAM,
                     Some(Do::View(_)) => IDC_SIZEALL,
                     Some(Do::Handle(_)) => IDC_SIZENWSE,
-                    Some(Do::Field) => IDC_IBEAM,
+                    Some(Do::Card) => IDC_ARROW,
                     _ => IDC_HAND,
                 })
             });
