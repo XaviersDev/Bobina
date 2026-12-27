@@ -8,6 +8,8 @@ Screen recorder with instant replay for Windows. Written in Rust. NVIDIA, AMD an
 
 - recording and instant replay
 - H.264, HEVC, AV1, up to 4K and 240 fps
+- HEVC and AV1 with 10 bits a colour on NVIDIA
+- the frames that DLSS adds are recorded too
 - FPS, load, temperature and memory over the game
 - a folder for every game
 - an HDR screen is recorded in ordinary colours
