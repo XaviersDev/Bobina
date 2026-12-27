@@ -114,12 +114,12 @@ texts! {
     kept: "Записи останутся", "Записи залишаться", "Recordings are kept", "Aufnahmen bleiben erhalten", "Las grabaciones se conservan", "As gravações serão mantidas", "Les enregistrements sont conservés", "Le registrazioni restano", "Nagrania zostaną", "Inspelningarna finns kvar", "Kayıtlar korunur";
     save: "Сохранить", "Зберегти", "Save", "Speichern", "Guardar", "Salvar", "Enregistrer", "Salva", "Zapisz", "Spara", "Kaydet";
     cancel: "Отмена", "Скасувати", "Cancel", "Abbrechen", "Cancelar", "Cancelar", "Annuler", "Annulla", "Anuluj", "Avbryt", "İptal";
-    split: "Разрезать", "Розрізати", "Split", "Teilen", "Dividir", "Dividir", "Couper", "Dividi", "Podziel", "Dela", "Böl";
     text: "Текст", "Текст", "Text", "Text", "Texto", "Texto", "Texte", "Testo", "Tekst", "Text", "Metin";
     sticker: "Стикер", "Стікер", "Sticker", "Sticker", "Sticker", "Sticker", "Sticker", "Sticker", "Naklejka", "Klistermärke", "Çıkartma";
     picture: "Картинка", "Зображення", "Picture", "Bild", "Imagen", "Imagem", "Image", "Immagine", "Obraz", "Bild", "Resim";
-    trim_left: "Отрезать слева", "Відрізати зліва", "Trim left", "Links kürzen", "Recortar izquierda", "Cortar à esquerda", "Couper à gauche", "Taglia a sinistra", "Utnij z lewej", "Klipp vänster", "Soldan kırp";
-    trim_right: "Отрезать справа", "Відрізати справа", "Trim right", "Rechts kürzen", "Recortar derecha", "Cortar à direita", "Couper à droite", "Taglia a destra", "Utnij z prawej", "Klipp höger", "Sağdan kırp";
+    media: "Медиа", "Медіа", "Media", "Medien", "Medios", "Mídia", "Médias", "Media", "Media", "Media", "Medya";
+    import: "Импорт", "Імпорт", "Import", "Import", "Importar", "Importar", "Importer", "Importa", "Importuj", "Importera", "İçe aktar";
+    stickers: "Стикеры", "Стікери", "Stickers", "Sticker", "Stickers", "Stickers", "Stickers", "Sticker", "Naklejki", "Klistermärken", "Çıkartmalar";
     e_gpu: "Видеокарта не подходит", "Відеокарта не підходить", "Graphics card not supported", "Grafikkarte nicht unterstützt", "Tarjeta gráfica no compatible", "Placa de vídeo não suportada", "Carte graphique non prise en charge", "Scheda video non supportata", "Nieobsługiwana karta graficzna", "Grafikkortet stöds inte", "Ekran kartı desteklenmiyor";
     e_driver: "Обнови драйвер видеокарты", "Онови драйвер відеокарти", "Update the graphics driver", "Grafiktreiber aktualisieren", "Actualiza el driver gráfico", "Atualize o driver de vídeo", "Mets à jour le pilote graphique", "Aggiorna il driver video", "Zaktualizuj sterownik karty", "Uppdatera grafikdrivrutinen", "Ekran kartı sürücüsünü güncelle";
     e_codec: "Видеокарта не умеет этот кодек", "Відеокарта не вміє цей кодек", "Codec not supported by this card", "Codec wird nicht unterstützt", "Códec no compatible", "Codec não suportado", "Codec non pris en charge", "Codec non supportato", "Karta nie obsługuje kodeka", "Kodeken stöds inte", "Kodek desteklenmiyor";

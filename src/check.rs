@@ -294,18 +294,18 @@ pub fn desk(args: &[String]) -> i32 {
         d.play(false);
         still(&mut d, &mut out, "stopped");
         let _ = writeln!(out, "drawn in {:?}", shot(&mut d, "1 cut"));
-        for (x, y) in [(46.0, 205.0)] {
+        for (x, y) in [(157.0, 64.0)] {
             d.down(x, y);
             d.up(x, y, t);
         }
         shot(&mut d, "2 stickers");
-        d.down(188.0, 115.0);
-        d.up(188.0, 115.0, t);
+        d.down(100.0, 144.0);
+        d.up(100.0, 144.0, t);
         shot(&mut d, "3 sticker");
         let first = d.films[0].src.clone();
         for n in 2..args.len() {
             if edit::is_picture(std::path::Path::new(&args[n])) {
-                d.add_picture(look::picture(std::path::Path::new(&args[n]))?, t);
+                d.add_picture(look::picture(std::path::Path::new(&args[n]))?);
             } else {
                 d.add_film(open(n)?);
             }

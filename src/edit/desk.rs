@@ -14,23 +14,41 @@ use std::sync::Arc;
 use tiny_skia::Pixmap;
 use windows::Win32::Foundation::HWND;
 
-pub const W: f32 = 980.0;
-pub const H: f32 = 686.0;
+pub const W: f32 = 1180.0;
+pub const H: f32 = 730.0;
 
-const BOX: Area = Area { x: 138.0, y: 52.0, w: 704.0, h: 396.0 };
-/// What can be added, one below the other.
-const RAIL: Area = Area { x: 8.0, y: 52.0, w: 76.0, h: 58.0 };
-/// The middles of the rows below the film: playing, and what can be done with what is chosen.
-const PLAY: f32 = 469.0;
-const TOOLS: f32 = 510.0;
-const RULER: f32 = 535.0;
-const LINE_Y: f32 = 557.0;
-const LINE_H: f32 = 52.0;
-const MARK_H: f32 = 20.0;
+/// The four sheets with narrow gaps between them: what can be added, the film, what is chosen, and the line.
+const LEFT: Area = Area { x: 6.0, y: 40.0, w: 290.0, h: 410.0 };
+const FILM: Area = Area { x: 301.0, y: 40.0, w: 660.0, h: 410.0 };
+const RIGHT: Area = Area { x: 966.0, y: 40.0, w: 208.0, h: 410.0 };
+const LOW: Area = Area { x: 6.0, y: 455.0, w: 1168.0, h: 269.0 };
+/// Height of the heads of the two at the sides.
+const HEAD: f32 = 46.0;
+const BOX: Area = Area { x: 307.0, y: 46.0, w: 648.0, h: 364.0 };
+/// The middles of the rows with buttons.
+const PLAY: f32 = 430.0;
+const TOOLS: f32 = 472.0;
+const RULER: f32 = 492.0;
+const LINE_Y: f32 = 592.0;
+const NAME_H: f32 = 16.0;
+const LINE_H: f32 = 62.0;
+const MARK_H: f32 = 21.0;
 const LANES: usize = 3;
-const PAD: f32 = 16.0;
+const PAD: f32 = 20.0;
 /// The slider for the scale of the line.
-const SCALE: Area = Area { x: W - 148.0, y: TOOLS - 14.0, w: 96.0, h: 28.0 };
+const SCALE: Area = Area { x: W - 154.0, y: TOOLS - 14.0, w: 100.0, h: 28.0 };
+/// One of the things on the left.
+const CELL: Area = Area { x: LEFT.x + 12.0, y: LEFT.y + HEAD + 12.0, w: 129.0, h: 73.0 };
+
+const BASE: Rgba = Rgba(7, 7, 8, 255);
+const PANEL: Rgba = Rgba(24, 24, 26, 255);
+const TOP: Rgba = Rgba(33, 33, 36, 255);
+const KEY: Rgba = Rgba(46, 46, 50, 255);
+const TRACK: Rgba = Rgba(30, 30, 33, 255);
+
+/// The looks a new text can have.
+const LOOKS: [(Style, usize); 6] = [(Style::Outline, 0), (Style::Outline, 3), (Style::Plate, 0), (Style::Plate, 2), (Style::Plain, 0), (Style::Plate, 1)];
+
 /// Shorter than this nothing is made by dragging, in seconds.
 const LEAST: f64 = 0.1;
 
@@ -44,6 +62,8 @@ pub struct Film {
     pub src: Arc<Source>,
     /// Small pictures by the number of their frame, in order.
     pub stills: Vec<(usize, Pixmap)>,
+    /// The first of them, larger.
+    cover: Option<(usize, Pixmap)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -51,6 +71,13 @@ pub enum Pick {
     None,
     Piece(usize),
     Mark(usize),
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Tab {
+    Media,
+    Text,
+    Stickers,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -67,23 +94,26 @@ pub enum Do {
     Delete,
     Undo,
     Redo,
-    Text,
-    Picture,
-    Video,
-    Stickers,
+    Tab(Tab),
+    Import,
+    /// One of the films, one of the pictures, or a text of one of the looks.
+    Film(usize),
+    Picture(usize),
+    Text(usize),
     Shape(usize),
     Emoji(usize),
     Style(usize),
     Ink(usize),
+    Size,
     /// The scale of the line, by a step or by its slider.
     Wider,
     Closer,
     Scale,
-    /// Between the stickers.
-    Card,
     View(usize),
     Handle(usize),
     Empty,
+    /// A sheet at the side, where there is nothing to press.
+    Sheet,
     Ruler,
     Piece(usize),
     Left(usize),
@@ -101,8 +131,8 @@ pub enum Ask {
     Save,
     Minimize,
     Close,
-    Picture,
-    Video,
+    /// Films or pictures.
+    Import,
 }
 
 struct Grip {
@@ -132,7 +162,11 @@ pub struct Desk {
     pub mouse: Option<(f32, f32)>,
     grip: Option<Grip>,
     hits: Vec<(Area, Do)>,
-    stickers: bool,
+    tab: Tab,
+    /// Pictures that were brought in, each with a small one.
+    pictures: Vec<(Arc<Pixmap>, Pixmap)>,
+    /// Where the slider for the size is.
+    slider: Area,
     /// The chosen text is being written.
     writing: bool,
     /// Letters before the caret, and whether the text is one to be replaced by the first key.
@@ -191,7 +225,7 @@ impl Desk {
         let plan = Plan { pieces: vec![Piece { src: 0, frames: 0..src.frames() }], marks: Vec::new() };
         Self {
             name,
-            films: vec![Film { src: Arc::new(src), stills: Vec::new() }],
+            films: vec![Film { src: Arc::new(src), stills: Vec::new(), cover: None }],
             plan,
             past: Vec::new(),
             next: Vec::new(),
@@ -205,7 +239,9 @@ impl Desk {
             mouse: None,
             grip: None,
             hits: Vec::new(),
-            stickers: false,
+            tab: Tab::Media,
+            pictures: Vec::new(),
+            slider: RIGHT,
             writing: false,
             caret: 0,
             fresh: false,
@@ -347,63 +383,80 @@ impl Desk {
         self.settle();
     }
 
-    fn add(&mut self, what: What, size: f32, t: &Texts) {
+    fn add(&mut self, what: What, size: f32, (style, ink): (Style, usize)) {
         self.keep();
         let len = self.len();
         let from = self.find(self.at);
         let from = self.when(from.0, from.1).min((len - 1.0).max(0.0));
         let text = matches!(what, What::Text(_));
-        let m = Mark { what, time: from..(from + 3.0).min(len), x: 0.5, y: 0.5, size, ink: if text { 0 } else { 2 }, style: Style::Outline };
+        self.caret = if let What::Text(t) = &what { t.chars().count() } else { 0 };
+        let m = Mark { what, time: from..(from + 3.0).min(len), x: 0.5, y: 0.5, size, ink, style };
         self.plan.marks.push(m);
         self.pick = Pick::Mark(self.plan.marks.len() - 1);
-        self.stickers = false;
         (self.fresh, self.writing) = (text, text);
         self.typing = false;
-        self.caret = t.text.chars().count();
         // It has to be seen that it is there.
         self.at = self.at.clamp(from, from + 0.01);
         self.settle();
     }
 
-    pub fn add_picture(&mut self, p: Pixmap, t: &Texts) {
+    /// Takes a picture in and lays it over the film.
+    pub fn add_picture(&mut self, p: Pixmap) {
+        let (w, h) = (p.width() as f32, p.height() as f32);
+        let small = look::scaled(&p, (CELL.h * self.k).min(CELL.w * self.k * h / w)).unwrap_or_else(|| p.clone());
+        self.pictures.push((Arc::new(p), small));
+        self.lay_picture(self.pictures.len() - 1);
+    }
+
+    fn lay_picture(&mut self, n: usize) {
+        let p = self.pictures[n].0.clone();
         // Never wider than the film.
         let s = &self.films[self.plan.pieces[0].src].src;
         let most = s.w as f32 / s.h as f32 * p.height() as f32 / p.width() as f32;
-        self.add(What::Picture(Arc::new(p)), most.min(0.4), t);
+        self.add(What::Picture(p), most.min(0.4), (Style::Plain, 0));
     }
 
     pub fn add_film(&mut self, src: Source) -> usize {
-        self.keep();
         let n = match self.films.iter().position(|f| f.src.path == src.path) {
             Some(n) => n,
             None => {
-                self.films.push(Film { src: Arc::new(src), stills: Vec::new() });
+                self.films.push(Film { src: Arc::new(src), stills: Vec::new(), cover: None });
                 self.players.push(None);
                 self.films.len() - 1
             }
         };
+        self.join(n);
+        n
+    }
+
+    /// Puts a film behind all others.
+    fn join(&mut self, n: usize) {
+        self.keep();
         let at = self.len();
         self.plan.pieces.push(Piece { src: n, frames: 0..self.films[n].src.frames() });
         self.pick = Pick::Piece(self.plan.pieces.len() - 1);
         self.zoom = 1.0;
         self.left = 0.0;
         self.jump(at);
-        n
     }
 
     pub fn put_still(&mut self, film: usize, frame: usize, p: Pixmap) {
-        let v = &mut self.films[film].stills;
-        let at = v.partition_point(|s| s.0 < frame);
-        if v.get(at).is_none_or(|s| s.0 != frame) {
-            v.insert(at, (frame, p));
+        let small = look::scaled(&p, ((LINE_H - NAME_H) * self.k).round());
+        let f = &mut self.films[film];
+        let at = f.stills.partition_point(|s| s.0 < frame);
+        if let Some(small) = small.filter(|_| f.stills.get(at).is_none_or(|s| s.0 != frame)) {
+            f.stills.insert(at, (frame, small));
+        }
+        if f.cover.as_ref().is_none_or(|c| c.0 > frame) {
+            f.cover = Some((frame, p));
         }
     }
 
-    /// How large the small pictures below have to be, in points of the screen.
+    /// How large the small pictures have to be, in points of the screen.
     pub fn still_size(&self, film: usize) -> (u32, u32) {
         let s = &self.films[film].src;
-        let h = (LINE_H * self.k).round();
-        (((h * s.w as f32 / s.h as f32).round() as u32).max(2), h as u32)
+        let h = (CELL.h * self.k).round().min(CELL.w * self.k * s.h as f32 / s.w as f32);
+        (((h * s.w as f32 / s.h as f32).round() as u32).max(2), (h as u32).max(2))
     }
 
     /// Lets go of all that is only needed while the page is seen.
@@ -584,7 +637,7 @@ impl Desk {
     }
 
     pub fn wheel(&mut self, d: f32, ctrl: bool) {
-        let Some((x, y)) = self.mouse else { return };
+        let Some((x, y)) = self.mouse.filter(|m| m.1 > LOW.y) else { return };
         if ctrl || y < RULER - 4.0 && y > TOOLS - 20.0 {
             let t = self.time(x);
             self.scale(self.zoom * 1.25f64.powf(d as f64), t);
@@ -628,9 +681,6 @@ impl Desk {
         if what == Do::Move {
             return Some(Ask::Move);
         }
-        if !matches!(what, Do::Shape(_) | Do::Emoji(_) | Do::Card | Do::Stickers) {
-            self.stickers = false;
-        }
         let at = self.at;
         let again = matches!(what, Do::View(n) if self.pick == Pick::Mark(n));
         self.grip = Some(Grip { what, from: (x, y), was: self.plan.clone(), at, moved: false, again });
@@ -641,6 +691,7 @@ impl Desk {
                 self.jump(t);
             }
             Do::Scale => self.scale_at(x),
+            Do::Size => self.slide(x),
             Do::View(n) | Do::Handle(n) | Do::Mark(n) | Do::Begin(n) | Do::End(n) => self.select(Pick::Mark(n)),
             Do::Piece(n) | Do::Left(n) | Do::Right(n) => self.select(Pick::Piece(n)),
             _ => {}
@@ -651,7 +702,6 @@ impl Desk {
     fn select(&mut self, p: Pick) {
         if self.pick != p {
             self.pick = p;
-            self.stickers = false;
             (self.fresh, self.typing, self.writing) = (false, false, false);
         }
     }
@@ -671,6 +721,7 @@ impl Desk {
                 let t = self.time(x);
                 self.jump(t);
             }
+            Do::Size => self.slide(x),
             Do::Scale => self.scale_at(x),
             Do::View(n) => {
                 let (m, w) = (&mut self.plan.marks[n], &was.marks[n]);
@@ -745,6 +796,13 @@ impl Desk {
         }
     }
 
+    fn slide(&mut self, x: f32) {
+        if let Pick::Mark(n) = self.pick {
+            let v = ((x - self.slider.x) / self.slider.w).clamp(0.0, 1.0);
+            self.plan.marks[n].size = 0.02 + 0.98 * v * v;
+        }
+    }
+
     /// Whether this mark is a text that is being written.
     pub fn writes(&self, n: usize) -> bool {
         self.writing && self.pick == Pick::Mark(n)
@@ -794,8 +852,10 @@ impl Desk {
             Do::Save => return Some(Ask::Save),
             Do::Minimize => return Some(Ask::Minimize),
             Do::Close => return Some(Ask::Close),
-            Do::Picture => return Some(Ask::Picture),
-            Do::Video => return Some(Ask::Video),
+            Do::Import => return Some(Ask::Import),
+            Do::Tab(t) => self.tab = t,
+            Do::Film(n) => self.join(n),
+            Do::Picture(n) => self.lay_picture(n),
             Do::Play => self.play(!self.playing),
             Do::Split => self.split(),
             Do::Before => self.trim(true),
@@ -805,10 +865,9 @@ impl Desk {
             Do::Redo => self.turn(false),
             Do::Wider => self.scale(self.zoom / 1.5, self.at),
             Do::Closer => self.scale(self.zoom * 1.5, self.at),
-            Do::Text => self.add(What::Text(t.text.into()), 0.09, t),
-            Do::Stickers => self.stickers = !self.stickers,
-            Do::Shape(n) => self.add(What::Shape(SHAPES[n]), if SHAPES[n] == Shape::Arrow { 0.16 } else { 0.28 }, t),
-            Do::Emoji(n) => self.add(What::Emoji(EMOJI[n]), 0.22, t),
+            Do::Text(n) => self.add(What::Text(t.text.into()), 0.09, LOOKS[n]),
+            Do::Shape(n) => self.add(What::Shape(SHAPES[n]), if SHAPES[n] == Shape::Arrow { 0.16 } else { 0.28 }, (Style::Plain, 2)),
+            Do::Emoji(n) => self.add(What::Emoji(EMOJI[n]), 0.22, (Style::Plain, 0)),
             Do::Style(n) | Do::Ink(n) => {
                 if let Pick::Mark(m) = self.pick {
                     self.keep();
@@ -880,9 +939,7 @@ impl Desk {
             return (true, Some(Ask::Save));
         } else if vk == 0x1B {
             // Escape
-            if self.stickers {
-                self.stickers = false;
-            } else if self.writing {
+            if self.writing {
                 (self.writing, self.fresh, self.typing) = (false, false, false);
             } else {
                 self.select(Pick::None);
@@ -930,19 +987,29 @@ impl Desk {
     pub fn draw(&mut self, c: &mut Canvas, t: &Texts, hot: Rgba) {
         self.hits.clear();
         self.k = c.k;
-        c.clear(BG);
+        c.clear(BASE);
         self.hits.push((Area::new(0.0, 0.0, W, H), Do::Empty));
-        self.hits.push((Area::new(0.0, 0.0, W, 50.0), Do::Move));
+        self.hits.push((Area::new(0.0, 0.0, W, LEFT.y), Do::Move));
+        for a in [LEFT, FILM, RIGHT, LOW] {
+            c.round(a, 6.0, PANEL);
+        }
+        for a in [LEFT, RIGHT] {
+            if let Some(p) = rounded(Area::new(a.x, a.y, a.w, HEAD), [6.0, 6.0, 0.0, 0.0]) {
+                c.fill(&p, TOP);
+            }
+        }
+        self.hits.extend([(LEFT, Do::Sheet), (RIGHT, Do::Sheet)]);
         self.top(c, t, hot);
         self.film(c, hot);
-        self.tools(c, t);
+        self.shelf(c, t, hot);
+        self.chosen(c, t, hot);
         self.line(c, hot);
-        self.rail(c, t);
+        self.tools(c, hot);
         if let Some(n) = &self.notice {
-            let w = c.width(n, Weight::Medium, 13.0) + 36.0;
-            let v = Area::new(BOX.mid().0 - w / 2.0, BOX.bottom() - 52.0, w, 36.0);
-            c.round(v, 18.0, Rgba(52, 52, 56, 255));
-            c.text(n, v.mid().0, v.y + 22.5, 13.0, Weight::Medium, Align::Center, TEXT);
+            let w = c.width(n, Weight::Medium, 12.0) + 28.0;
+            let v = Area::new(BOX.mid().0 - w / 2.0, BOX.bottom() - 44.0, w, 30.0);
+            c.round(v, 6.0, KEY);
+            c.text(n, v.mid().0, v.y + 19.0, 12.0, Weight::Medium, Align::Center, TEXT);
         }
     }
 
@@ -950,30 +1017,30 @@ impl Desk {
         let (x, y) = a.mid();
         let hover = on && self.over(a);
         if hover {
-            c.round(a, 8.0, HOVER);
+            c.round(a, 5.0, KEY);
         }
-        icon(c, i, x, y, size, if !on { LINE } else if hover { TEXT } else { DIM });
+        icon(c, i, x, y, size, if !on { Rgba(66, 66, 71, 255) } else if hover { TEXT } else { Rgba(190, 190, 195, 255) });
         if on {
             self.hits.push((a, act));
         }
     }
 
     fn top(&mut self, c: &mut Canvas, t: &Texts, hot: Rgba) {
-        self.sign(c, Icon::Back, Area::new(10.0, 10.0, 32.0, 32.0), 19.0, true, Do::Back);
-        self.sign(c, Icon::Minimize, Area::new(W - 74.0, 10.0, 32.0, 32.0), 17.0, true, Do::Minimize);
-        self.sign(c, Icon::Close, Area::new(W - 42.0, 10.0, 32.0, 32.0), 17.0, true, Do::Close);
-        let w = c.width(t.save, Weight::Medium, 13.5).max(56.0) + 32.0;
-        let a = Area::new(W - 88.0 - w, 10.0, w, 32.0);
-        c.text_fit(&self.name.clone(), 52.0, 31.0, 14.0, Weight::Medium, Align::Left, TEXT, a.x - 80.0);
+        self.sign(c, Icon::Back, Area::new(8.0, 6.0, 28.0, 28.0), 16.0, true, Do::Back);
+        self.sign(c, Icon::Minimize, Area::new(W - 66.0, 6.0, 28.0, 28.0), 14.0, true, Do::Minimize);
+        self.sign(c, Icon::Close, Area::new(W - 36.0, 6.0, 28.0, 28.0), 14.0, true, Do::Close);
+        c.text_fit(&self.name.clone(), W / 2.0, 24.5, 12.0, Weight::Medium, Align::Center, TEXT, 420.0);
+        let w = c.width(t.save, Weight::Medium, 12.0).max(44.0) + 26.0;
+        let a = Area::new(W - 80.0 - w, 7.0, w, 26.0);
         if let Some(p) = &self.saving {
             let done = p.done.load(Ordering::Relaxed) as f32 / 1000.0;
-            c.round(a, 16.0, LINE);
-            c.round(Area::new(a.x, a.y, (a.w * done).max(32.0), a.h), 16.0, hot.alpha(0.55));
+            c.round(a, 5.0, KEY);
+            c.round(Area::new(a.x, a.y, (a.w * done).max(10.0), a.h), 5.0, hot.alpha(0.55));
             let label = if self.over(a) { t.cancel.to_string() } else { format!("{}%", (done * 100.0) as u32) };
-            c.text(&label, a.mid().0, a.y + 21.0, 13.5, Weight::Medium, Align::Center, TEXT);
+            c.text(&label, a.mid().0, a.y + 17.2, 12.0, Weight::Medium, Align::Center, TEXT);
         } else {
-            c.round(a, 16.0, if self.over(a) { hot.mix(TEXT, 0.12) } else { hot });
-            c.text(t.save, a.mid().0, a.y + 21.0, 13.5, Weight::Medium, Align::Center, hot.ink());
+            c.round(a, 5.0, if self.over(a) { hot.mix(TEXT, 0.12) } else { hot });
+            c.text(t.save, a.mid().0, a.y + 17.2, 12.0, Weight::Medium, Align::Center, hot.ink());
         }
         self.hits.push((a, Do::Save));
     }
@@ -1040,164 +1107,216 @@ impl Desk {
         }
     }
 
-    /// What can be added, always in the same place.
-    fn rail(&mut self, c: &mut Canvas, t: &Texts) {
-        let adds = [(Icon::Files, t.video, Do::Video), (Icon::Text, t.text, Do::Text), (Icon::Smile, t.sticker, Do::Stickers), (Icon::Picture, t.picture, Do::Picture)];
-        for (n, (i, name, act)) in adds.into_iter().enumerate() {
-            let a = Area::new(RAIL.x, RAIL.y + n as f32 * (RAIL.h + 4.0), RAIL.w, RAIL.h);
-            let on = act == Do::Stickers && self.stickers;
-            let hover = self.over(a);
-            if on || hover {
-                c.round(a, 12.0, if on { LINE } else { SHEET });
-            }
-            let col = if on || hover { TEXT } else { DIM };
-            icon(c, i, a.mid().0, a.y + 22.0, 21.0, col);
-            let w = c.width(name, Weight::Regular, 11.5);
-            let size = 11.5 * ((a.w - 4.0) / w).min(1.0);
-            c.text(name, a.mid().0, a.y + 47.0, size, Weight::Regular, Align::Center, col);
-            self.hits.push((a, act));
+    /// What can be added.
+    fn shelf(&mut self, c: &mut Canvas, t: &Texts, hot: Rgba) {
+        let mut x = LEFT.x + 6.0;
+        for (tab, i, name) in [(Tab::Media, Icon::Files, t.media), (Tab::Text, Icon::Text, t.text), (Tab::Stickers, Icon::Smile, t.stickers)] {
+            let a = Area::new(x, LEFT.y, (c.width(name, Weight::Regular, 11.0) + 18.0).max(58.0), HEAD);
+            let col = if self.tab == tab { hot } else if self.over(a) { TEXT } else { Rgba(190, 190, 195, 255) };
+            icon(c, i, a.mid().0, a.y + 16.0, 17.0, col);
+            c.text(name, a.mid().0, a.y + 37.0, 11.0, Weight::Regular, Align::Center, col);
+            self.hits.push((a, Do::Tab(tab)));
+            x = a.right();
         }
-        if self.stickers {
-            self.card(c);
+        match self.tab {
+            Tab::Media => self.media(c, t),
+            Tab::Text => {
+                for (n, (style, ink)) in LOOKS.into_iter().enumerate() {
+                    let a = cell(n, CELL.y, 0.0);
+                    c.round(a, 5.0, if self.over(a) { KEY } else { TOP });
+                    let m = Mark { what: What::Text("Aa".into()), time: 0.0..1.0, x: 0.0, y: 0.0, size: 1.0, ink, style };
+                    if let Some(p) = m.draw(c.fonts, 32.0 * c.k) {
+                        middle(c, &p, a);
+                    }
+                    self.hits.push((a, Do::Text(n)));
+                }
+            }
+            Tab::Stickers => self.stickers(c),
         }
     }
 
-    fn card(&mut self, c: &mut Canvas) {
-        const SIZE: f32 = 36.0;
-        let rows = (SHAPES.len() + EMOJI.len()).div_ceil(6) as f32;
-        let a = Area::new(RAIL.right() + 6.0, RAIL.y, SIZE * 6.0 + 16.0, SIZE * rows + 16.0);
-        c.round(a, 14.0, Rgba(38, 38, 42, 255));
-        self.hits.push((a, Do::Card));
-        for n in 0..SHAPES.len() + EMOJI.len() {
-            let a = Area::new(a.x + 8.0 + (n % 6) as f32 * SIZE, a.y + 8.0 + (n / 6) as f32 * SIZE, SIZE, SIZE);
-            if self.over(a) {
-                c.round(a, 8.0, Rgba(66, 66, 72, 255));
+    fn media(&mut self, c: &mut Canvas, t: &Texts) {
+        let w = c.width(t.import, Weight::Medium, 11.5) + 38.0;
+        let a = Area::new(CELL.x, CELL.y - 3.0, w, 26.0);
+        c.round(a, 5.0, if self.over(a) { Rgba(62, 62, 67, 255) } else { KEY });
+        icon(c, Icon::Plus, a.x + 14.0, a.mid().1, 13.0, TEXT);
+        c.text(t.import, a.x + 26.0, a.y + 17.0, 11.5, Weight::Medium, Align::Left, TEXT);
+        self.hits.push((a, Do::Import));
+        let all = self.films.len() + self.pictures.len();
+        // What does not fit any more is the oldest.
+        for (place, n) in (all.saturating_sub(6)..all).enumerate() {
+            let a = cell(place, CELL.y + 33.0, 19.0);
+            c.round(a, 5.0, Rgba(0, 0, 0, 255));
+            let hover = self.over(a);
+            if let Some(f) = self.films.get(n) {
+                if let Some((_, p)) = &f.cover {
+                    middle(c, p, a);
+                }
+                let long = crate::text::clock((f.src.seconds(f.src.frames()) - f.src.seconds(0)).round() as u64);
+                let w = c.width(&long, Weight::Medium, 10.0) + 8.0;
+                c.round(Area::new(a.right() - w - 4.0, a.y + 4.0, w, 15.0), 3.0, Rgba(0, 0, 0, 150));
+                c.text(&long, a.right() - w, a.y + 15.0, 10.0, Weight::Medium, Align::Left, TEXT);
+                let name = f.src.path.file_name().unwrap_or_default().to_string_lossy();
+                c.text_fit(&name, a.x + 1.0, a.bottom() + 13.0, 10.5, Weight::Regular, Align::Left, DIM, a.w);
+                self.hits.push((a, Do::Film(n)));
+            } else {
+                middle(c, &self.pictures[n - self.films.len()].1, a);
+                self.hits.push((a, Do::Picture(n - self.films.len())));
             }
-            let px = (25.0 * c.k).round() as u32;
+            c.corners(a, 5.0, PANEL);
+            if hover {
+                let (x, y) = (a.right() - 14.0, a.bottom() - 14.0);
+                c.disc(x, y, 9.0, TEXT);
+                icon(c, Icon::Plus, x, y, 12.0, BASE);
+            }
+        }
+    }
+
+    fn stickers(&mut self, c: &mut Canvas) {
+        const SIDE: f32 = 33.5;
+        for n in 0..SHAPES.len() + EMOJI.len() {
+            let a = Area::new(LEFT.x + 11.0 + (n % 8) as f32 * SIDE, CELL.y - 4.0 + (n / 8) as f32 * SIDE, SIDE, SIDE);
+            if self.over(a) {
+                c.round(a, 5.0, KEY);
+            }
+            let px = (23.0 * c.k).round() as u32;
             let p = self.signs.entry((n, px)).or_insert_with(|| {
                 let m = match SHAPES.get(n) {
                     Some(s) => Mark { what: What::Shape(*s), time: 0.0..1.0, x: 0.0, y: 0.0, size: 1.0, ink: 2, style: Style::Plain },
                     None => return look::emoji(EMOJI[n - SHAPES.len()], px).unwrap_or_else(|| Pixmap::new(1, 1).unwrap()),
                 };
-                m.draw(c.fonts, px as f32 * 0.8).unwrap_or_else(|| Pixmap::new(1, 1).unwrap())
+                m.draw(c.fonts, px as f32 * 0.78).unwrap_or_else(|| Pixmap::new(1, 1).unwrap())
             });
-            let (w, h) = (p.width() as f32 / c.k, p.height() as f32 / c.k);
-            c.lay(p, a.mid().0 - w / 2.0, a.mid().1 - h / 2.0, a);
+            middle(c, p, a);
             self.hits.push((a, if n < SHAPES.len() { Do::Shape(n) } else { Do::Emoji(n - SHAPES.len()) }));
         }
     }
 
-    /// A button with its name. Returns where the next one may begin.
-    fn chip(&mut self, c: &mut Canvas, x: f32, i: Icon, name: &str, on: bool, act: Do) -> f32 {
-        let a = Area::new(x, TOOLS - 16.0, c.width(name, Weight::Medium, 13.0) + 45.0, 32.0);
-        if on && self.over(a) {
-            c.round(a, 9.0, SHEET);
-        }
-        let col = if on { TEXT } else { FAINT };
-        icon(c, i, a.x + 20.0, TOOLS, 17.0, col);
-        c.text(name, a.x + 34.0, TOOLS + 4.5, 13.0, Weight::Medium, Align::Left, col);
-        if on {
-            self.hits.push((a, act));
-        }
-        a.right() + 4.0
-    }
-
-    fn tools(&mut self, c: &mut Canvas, t: &Texts) {
-        let mid = BOX.mid().0;
-        let a = Area::new(mid - 18.0, PLAY - 17.0, 36.0, 34.0);
-        if self.over(a) {
-            c.round(a, 9.0, SHEET);
-        }
-        icon(c, if self.playing { Icon::Pause } else { Icon::Play }, mid, PLAY, 23.0, TEXT);
-        self.hits.push((a, Do::Play));
-        let w = c.text(&clock(self.at), BOX.x, PLAY + 5.0, 13.0, Weight::Medium, Align::Left, TEXT);
-        c.text(&clock(self.len()), BOX.x + w + 8.0, PLAY + 5.0, 13.0, Weight::Regular, Align::Left, DIM);
-        c.rect(Area::new(0.0, PLAY + 20.0, W, 1.0), LINE);
-
-        let y = TOOLS - 16.0;
-        self.sign(c, Icon::Undo, Area::new(10.0, y, 32.0, 32.0), 18.0, !self.past.is_empty(), Do::Undo);
-        self.sign(c, Icon::Redo, Area::new(44.0, y, 32.0, 32.0), 18.0, !self.next.is_empty(), Do::Redo);
-        c.rect(Area::new(85.0, TOOLS - 9.0, 1.0, 18.0), LINE);
-        let mut x = 94.0;
-        // Only what fits to that which is chosen.
-        if let Pick::Mark(n) = self.pick {
-            let m = self.plan.marks[n].clone();
-            if matches!(m.what, What::Text(_)) {
-                x = self.styles(c, &m, x + 4.0) + 10.0;
+    /// What is chosen, and what can be changed about it.
+    fn chosen(&mut self, c: &mut Canvas, t: &Texts, hot: Rgba) {
+        let (x, w) = (RIGHT.x + 14.0, RIGHT.w - 28.0);
+        let mut y = RIGHT.y + HEAD + 12.0;
+        let head = |c: &mut Canvas, s: &str| {
+            c.text_fit(s, x, RIGHT.y + 27.5, 12.0, Weight::Medium, Align::Left, TEXT, w);
+        };
+        let Pick::Mark(n) = self.pick else {
+            let at = if let Pick::Piece(n) = self.pick { n } else { self.find(self.at).0 };
+            let s = &self.films[self.plan.pieces[at].src].src;
+            head(c, t.video);
+            for (name, value) in [(t.size, format!("{}x{}", s.w, s.h)), (t.rate, s.fps().to_string()), (t.codec, s.codec.label().to_string())] {
+                let v = c.width(&value, Weight::Regular, 11.5);
+                c.text_fit(name, x, y + 12.0, 11.5, Weight::Regular, Align::Left, DIM, w - v - 10.0);
+                c.text(&value, x + w, y + 12.0, 11.5, Weight::Regular, Align::Right, TEXT);
+                y += 25.0;
             }
-            if matches!(m.what, What::Text(_) | What::Shape(_)) {
-                x = self.inks(c, &m, x) + 6.0;
-            }
-            self.chip(c, x, Icon::Trash, t.delete, true, Do::Delete);
-        } else {
-            let (n, f) = self.find(self.at);
-            let inside = f > self.plan.pieces[n].frames.start;
-            x = self.chip(c, x, Icon::Split, t.split, inside, Do::Split);
-            if let Pick::Piece(p) = self.pick {
-                x = self.chip(c, x, Icon::Before, t.trim_left, inside && p == n, Do::Before);
-                x = self.chip(c, x, Icon::Behind, t.trim_right, inside && p == n, Do::Behind);
-                if self.plan.pieces.len() > 1 {
-                    self.chip(c, x, Icon::Trash, t.delete, true, Do::Delete);
+            return;
+        };
+        let m = self.plan.marks[n].clone();
+        head(c, match m.what {
+            What::Text(_) => t.text,
+            What::Picture(_) => t.picture,
+            _ => t.sticker,
+        });
+        if matches!(m.what, What::Text(_)) {
+            for (i, style) in STYLES.into_iter().enumerate() {
+                let a = Area::new(x + i as f32 * 62.0, y, 56.0, 36.0);
+                c.round(a, 5.0, if self.over(a) { KEY } else { TOP });
+                let look = Mark { what: What::Text("Aa".into()), style, size: 1.0, ..m.clone() };
+                if let Some(p) = look.draw(c.fonts, 19.0 * c.k) {
+                    middle(c, &p, a);
                 }
+                if m.style == style {
+                    if let Some(p) = rounded(Area::new(a.x + 0.7, a.y + 0.7, a.w - 1.4, a.h - 1.4), [4.5; 4]) {
+                        c.stroke(&p, 1.4, hot);
+                    }
+                }
+                self.hits.push((a, Do::Style(i)));
             }
+            y += 52.0;
         }
+        if matches!(m.what, What::Text(_) | What::Shape(_)) {
+            c.text(t.color, x, y + 10.0, 11.5, Weight::Regular, Align::Left, DIM);
+            y += 20.0;
+            for (i, ink) in INKS.into_iter().enumerate() {
+                let a = Area::new(x + i as f32 * 26.3, y, 22.0, 22.0);
+                c.round(a, 4.0, ink);
+                let on = i == m.ink;
+                if on || i == 1 {
+                    if let Some(p) = rounded(Area::new(a.x - if on { 2.0 } else { 0.0 }, a.y - if on { 2.0 } else { 0.0 }, a.w + if on { 4.0 } else { 0.0 }, a.h + if on { 4.0 } else { 0.0 }), [5.0; 4]) {
+                        c.stroke(&p, if on { 1.4 } else { 1.0 }, if on { TEXT } else { FAINT });
+                    }
+                }
+                self.hits.push((Area::new(a.x - 2.0, a.y - 3.0, 26.3, 28.0), Do::Ink(i)));
+            }
+            y += 38.0;
+        }
+        c.text(t.size, x, y + 10.0, 11.5, Weight::Regular, Align::Left, DIM);
+        c.text(&format!("{}%", (m.size * 100.0).round()), x + w, y + 10.0, 11.5, Weight::Regular, Align::Right, TEXT);
+        let mid = y + 27.0;
+        self.slider = Area::new(x + 5.0, mid - 12.0, w - 10.0, 24.0);
+        let v = ((m.size - 0.02) / 0.98).clamp(0.0, 1.0).sqrt() * self.slider.w;
+        c.round(Area::new(self.slider.x, mid - 1.0, self.slider.w, 2.0), 1.0, KEY);
+        c.round(Area::new(self.slider.x, mid - 1.0, v, 2.0), 1.0, hot);
+        c.disc(self.slider.x + v, mid, 5.5, TEXT);
+        self.hits.push((Area::new(x, mid - 12.0, w, 24.0), Do::Size));
+    }
 
+    fn tools(&mut self, c: &mut Canvas, hot: Rgba) {
+        let mid = BOX.mid().0;
+        let a = Area::new(mid - 15.0, PLAY - 15.0, 30.0, 30.0);
+        if self.over(a) {
+            c.round(a, 5.0, KEY);
+        }
+        icon(c, if self.playing { Icon::Pause } else { Icon::Play }, mid, PLAY, 18.0, TEXT);
+        self.hits.push((a, Do::Play));
+        let w = c.text(&clock(self.at), BOX.x + 6.0, PLAY + 4.0, 11.5, Weight::Medium, Align::Left, hot);
+        c.text(&clock(self.len()), BOX.x + w + 16.0, PLAY + 4.0, 11.5, Weight::Regular, Align::Left, DIM);
+
+        let (n, f) = self.find(self.at);
+        let inside = f > self.plan.pieces[n].frames.start;
+        // The two that cut off are for the piece under the line, unless another one is chosen.
+        let trim = inside && (self.pick == Pick::None || self.pick == Pick::Piece(n));
+        let gone = match self.pick {
+            Pick::Mark(_) => true,
+            Pick::Piece(_) => self.plan.pieces.len() > 1,
+            Pick::None => false,
+        };
+        let mut x = LOW.x + 8.0;
+        for (i, on, act, gap) in [
+            (Icon::Undo, !self.past.is_empty(), Do::Undo, 0.0),
+            (Icon::Redo, !self.next.is_empty(), Do::Redo, 10.0),
+            (Icon::Split, inside, Do::Split, 0.0),
+            (Icon::Before, trim, Do::Before, 0.0),
+            (Icon::Behind, trim, Do::Behind, 0.0),
+            (Icon::Trash, gone, Do::Delete, 0.0),
+        ] {
+            self.sign(c, i, Area::new(x, TOOLS - 13.0, 28.0, 26.0), 16.0, on, act);
+            x += 32.0 + gap;
+        }
         let most = self.most();
-        self.sign(c, Icon::Minimize, Area::new(SCALE.x - 36.0, y + 2.0, 28.0, 28.0), 15.0, self.zoom > 1.0, Do::Wider);
-        self.sign(c, Icon::Plus, Area::new(SCALE.right() + 8.0, y + 2.0, 28.0, 28.0), 15.0, self.zoom < most, Do::Closer);
+        self.sign(c, Icon::Minimize, Area::new(SCALE.x - 34.0, TOOLS - 12.0, 24.0, 24.0), 13.0, self.zoom > 1.0, Do::Wider);
+        self.sign(c, Icon::Plus, Area::new(SCALE.right() + 10.0, TOOLS - 12.0, 24.0, 24.0), 13.0, self.zoom < most, Do::Closer);
         let v = if most > 1.0 { (self.zoom.ln() / most.ln()) as f32 } else { 0.0 };
-        c.round(Area::new(SCALE.x, TOOLS - 1.0, SCALE.w, 2.0), 1.0, LINE);
-        c.disc(SCALE.x + SCALE.w * v, TOOLS, 6.0, TEXT);
+        c.round(Area::new(SCALE.x, TOOLS - 1.0, SCALE.w, 2.0), 1.0, KEY);
+        c.disc(SCALE.x + SCALE.w * v, TOOLS, 5.0, TEXT);
         self.hits.push((Area::new(SCALE.x - 6.0, SCALE.y, SCALE.w + 12.0, SCALE.h), Do::Scale));
-    }
-
-    fn styles(&mut self, c: &mut Canvas, m: &Mark, mut x: f32) -> f32 {
-        for (i, style) in STYLES.into_iter().enumerate() {
-            let a = Area::new(x, TOOLS - 16.0, 46.0, 32.0);
-            if m.style == style || self.over(a) {
-                c.round(a, 9.0, if m.style == style { LINE } else { SHEET });
-            }
-            let look = Mark { what: What::Text("Aa".into()), style, size: 1.0, ..m.clone() };
-            if let Some(p) = look.draw(c.fonts, 19.0 * c.k) {
-                let (w, h) = (p.width() as f32 / c.k, p.height() as f32 / c.k);
-                c.lay(&p, a.mid().0 - w / 2.0, a.mid().1 - h / 2.0, a);
-            }
-            self.hits.push((a, Do::Style(i)));
-            x += 50.0;
-        }
-        x
-    }
-
-    fn inks(&mut self, c: &mut Canvas, m: &Mark, mut x: f32) -> f32 {
-        for (i, ink) in INKS.into_iter().enumerate() {
-            let mid = x + 13.0;
-            let r = if i == m.ink { 6.5 } else { 8.5 };
-            c.disc(mid, TOOLS, r, ink);
-            if i == 1 {
-                c.ring(mid, TOOLS, r, 1.0, FAINT);
-            }
-            if i == m.ink {
-                c.ring(mid, TOOLS, 9.8, 1.5, TEXT);
-            }
-            self.hits.push((Area::new(x, TOOLS - 14.0, 26.0, 28.0), Do::Ink(i)));
-            x += 26.0;
-        }
-        x
     }
 
     fn line(&mut self, c: &mut Canvas, hot: Rgba) {
         self.bound();
         let len = self.len();
-        self.hits.push((Area::new(0.0, RULER - 2.0, W, 22.0), Do::Ruler));
+        c.rect(Area::new(LOW.x, RULER - 3.0, LOW.w, 1.0), BASE);
+        c.rect(Area::new(LOW.x, LINE_Y - 3.0, LOW.w, LINE_H + 6.0), TRACK);
+        self.hits.push((Area::new(LOW.x, RULER - 2.0, LOW.w, 22.0), Do::Ruler));
         // Marks of time, at least 70 points apart.
         let step = [0.1, 0.5, 1.0, 2.0, 5.0, 10.0, 30.0, 60.0, 120.0, 300.0, 600.0, 1800.0].into_iter().find(|s| s * self.pace() >= 70.0).unwrap_or(3600.0);
         let mut n = (self.left / step).floor().max(0.0) as u64;
         while n as f64 * step <= len + 1e-6 && self.x(n as f64 * step) < W {
             let (v, x) = (n as f64 * step, self.x(n as f64 * step));
             let s = if step < 1.0 { format!("{}:{:04.1}", v as u64 / 60, v % 60.0) } else { crate::text::clock(v.round() as u64) };
-            c.rect(Area::new(x, RULER + 2.0, 1.0, 12.0), LINE);
-            if x + 5.0 + c.width(&s, Weight::Regular, 10.5) < W - 4.0 {
-                c.text(&s, x + 5.0, RULER + 13.0, 10.5, Weight::Regular, Align::Left, FAINT);
+            c.rect(Area::new(x, RULER + 1.0, 1.0, 11.0), KEY);
+            if x + 5.0 + c.width(&s, Weight::Regular, 10.0) < LOW.right() - 6.0 {
+                c.text(&s, x + 4.0, RULER + 11.0, 10.0, Weight::Regular, Align::Left, FAINT);
             }
             n += 1;
         }
@@ -1211,9 +1330,9 @@ impl Desk {
                 continue;
             }
             let a = Area::new(x0 + 1.0, LINE_Y, (x1 - x0 - 2.0).max(1.0), LINE_H);
-            c.rect(within(a, Area::new(0.0, 0.0, W, H)), SHEET);
+            c.rect(within(a, LOW), hot.mix(PANEL, 0.62));
             let f = &self.films[p.src];
-            let wide = LINE_H * f.src.w as f32 / f.src.h as f32;
+            let wide = (LINE_H - NAME_H) * f.src.w as f32 / f.src.h as f32;
             let first = ((-a.x / wide).floor().max(0.0)) as usize;
             for i in first.. {
                 let x = a.x + i as f32 * wide;
@@ -1224,14 +1343,19 @@ impl Desk {
                 let at = f.src.frame_at(t);
                 let k = f.stills.partition_point(|s| s.0 <= at).max(1) - 1;
                 // The next picture begins on the same point, without a gap from rounding.
-                c.stamp(&f.stills[k].1, Area::new(x, a.y, (wide + 1.0).min(a.right() - x), a.h));
+                c.stamp(&f.stills[k].1, Area::new(x, a.y + NAME_H, (wide + 1.0).min(a.right() - x), a.h - NAME_H));
             }
-            c.corners(a, 6.0, BG);
+            let from = a.x.max(LOW.x);
+            if a.right() - from > 30.0 {
+                let name = f.src.path.file_stem().unwrap_or_default().to_string_lossy();
+                c.text_fit(&name, from + 10.0, a.y + 11.8, 10.0, Weight::Medium, Align::Left, TEXT, a.right() - from - 20.0);
+            }
+            c.corners(a, 4.0, TRACK);
             self.hits.push((a, Do::Piece(n)));
             let on = self.pick == Pick::Piece(n);
             if on {
-                if let Some(p) = rounded(Area::new(a.x + 1.0, a.y + 1.0, a.w - 2.0, a.h - 2.0), [5.0; 4]) {
-                    c.stroke(&p, 2.0, TEXT);
+                if let Some(p) = rounded(Area::new(a.x + 1.0, a.y + 1.0, a.w - 2.0, a.h - 2.0), [3.5; 4]) {
+                    c.stroke(&p, 1.6, TEXT);
                 }
             }
             // Short pieces keep some room to be caught in the middle.
@@ -1240,8 +1364,8 @@ impl Desk {
                 let g = Area::new(x, a.y, edge, a.h);
                 if on && a.w > 26.0 {
                     let left = act == Do::Left(n);
-                    c.round(Area::new(if left { a.x } else { a.right() - 8.0 }, a.y, 8.0, a.h), 4.0, TEXT);
-                    c.round(Area::new(if left { a.x + 3.0 } else { a.right() - 5.0 }, a.mid().1 - 8.0, 2.0, 16.0), 1.0, BG);
+                    c.round(Area::new(if left { a.x } else { a.right() - 7.0 }, a.y, 7.0, a.h), 3.0, TEXT);
+                    c.round(Area::new(if left { a.x + 2.7 } else { a.right() - 4.3 }, a.mid().1 - 8.0, 1.6, 14.0), 0.8, BASE);
                 }
                 self.hits.push((g, act));
             }
@@ -1253,10 +1377,16 @@ impl Desk {
             if x1 < 0.0 || x0 > W || x1 - x0 < 0.5 {
                 continue;
             }
-            let a = Area::new(x0 + 1.0, LINE_Y + LINE_H + 5.0 + l as f32 * (MARK_H + 2.0), (x1 - x0 - 2.0).max(3.0), MARK_H);
+            let a = Area::new(x0 + 1.0, LINE_Y - 8.0 - (l + 1) as f32 * (MARK_H + 2.0), (x1 - x0 - 2.0).max(3.0), MARK_H);
             let on = self.pick == Pick::Mark(n);
-            c.round(a, 5.0, if on { TEXT } else { Rgba(62, 62, 67, 255) });
-            let ink = if on { BG } else { TEXT };
+            // Texts are told from pictures at a glance.
+            c.round(a, 4.0, if matches!(m.what, What::Text(_)) { Rgba(122, 74, 44, 255) } else { Rgba(58, 72, 118, 255) });
+            if on {
+                if let Some(p) = rounded(Area::new(a.x + 0.8, a.y + 0.8, a.w - 1.6, a.h - 1.6), [3.5; 4]) {
+                    c.stroke(&p, 1.6, TEXT);
+                }
+            }
+            let ink = TEXT;
             let i = match &m.what {
                 What::Text(_) => Icon::Text,
                 What::Picture(_) => Icon::Picture,
@@ -1267,7 +1397,7 @@ impl Desk {
             }
             if let What::Text(s) = &m.what {
                 if a.w > 44.0 {
-                    c.text_fit(&s.replace('\n', " "), a.x + 24.0, a.y + 14.0, 11.0, Weight::Medium, Align::Left, ink, a.w - 32.0);
+                    c.text_fit(&s.replace('\n', " "), a.x + 24.0, a.y + 14.5, 10.5, Weight::Medium, Align::Left, ink, a.w - 32.0);
                 }
             }
             let edge = (a.w / 4.0).min(8.0);
@@ -1276,12 +1406,15 @@ impl Desk {
             self.hits.push((Area::new(a.right() - edge, a.y, edge + 2.0, a.h), Do::End(n)));
         }
 
+        // The gaps at both sides belong to no sheet.
+        c.rect(Area::new(0.0, LOW.y, LOW.x, LOW.h), BASE);
+        c.rect(Area::new(LOW.right(), LOW.y, W - LOW.right(), LOW.h), BASE);
+        c.corners(LOW, 6.0, BASE);
+
         let x = self.x(self.at);
-        if (0.0..W).contains(&x) {
-            // Down to the lowest mark, so that it can be seen what it meets.
-            let rows = self.lanes().into_iter().max().map_or(0.0, |l| (l + 1) as f32 * (MARK_H + 2.0) + 2.0);
-            c.rect(Area::new(x - 1.0, RULER + 6.0, 2.0, LINE_Y + LINE_H + 4.0 + rows - RULER - 6.0), hot);
-            c.round(Area::new(x - 5.0, RULER, 10.0, 12.0), 3.0, hot);
+        if (LOW.x..LOW.right()).contains(&x) {
+            c.rect(Area::new(x - 0.75, RULER + 4.0, 1.5, LOW.bottom() - RULER - 18.0), TEXT);
+            c.round(Area::new(x - 4.5, RULER - 1.0, 9.0, 12.0), 2.5, TEXT);
             self.hits.push((Area::new(x - 7.0, RULER - 3.0, 14.0, 20.0), Do::Ruler));
         }
         // Where in the whole the visible part lies.
@@ -1289,9 +1422,19 @@ impl Desk {
             let all = (W - PAD * 2.0) as f64;
             let w = (all / self.zoom).max(24.0);
             let part = self.left / (len - len / self.zoom).max(1e-9);
-            c.round(Area::new(PAD + ((all - w) * part.clamp(0.0, 1.0)) as f32, H - 6.0, w as f32, 3.0), 1.5, LINE);
+            c.round(Area::new(PAD + ((all - w) * part.clamp(0.0, 1.0)) as f32, LOW.bottom() - 8.0, w as f32, 3.0), 1.5, KEY);
         }
     }
+}
+
+/// The place of one of the things on the left, two in a row.
+fn cell(n: usize, y: f32, name: f32) -> Area {
+    Area::new(CELL.x + (n % 2) as f32 * (CELL.w + 8.0), y + (n / 2) as f32 * (CELL.h + 8.0 + name), CELL.w, CELL.h)
+}
+
+fn middle(c: &mut Canvas, p: &Pixmap, a: Area) {
+    let (w, h) = (p.width() as f32 / c.k, p.height() as f32 / c.k);
+    c.lay(p, a.mid().0 - w / 2.0, a.mid().1 - h / 2.0, a);
 }
 
 fn within(a: Area, v: Area) -> Area {
@@ -1331,7 +1474,7 @@ mod tests {
         d.jump(4.0);
         d.split();
         assert_eq!(d.plan.pieces.iter().map(|p| p.frames.clone()).collect::<Vec<_>>(), [0..120, 120..240, 240..600]);
-        d.add(What::Text("a".into()), 0.1, texts());
+        d.add(What::Text("a".into()), 0.1, LOOKS[0]);
         assert_eq!(d.plan.marks[0].time, 4.0..7.0);
         d.pick = Pick::Piece(1);
         d.delete();
@@ -1372,7 +1515,7 @@ mod tests {
         let mut fonts = Fonts::default();
         let mut draw = |d: &mut Desk| d.draw(&mut Canvas::new(&mut pix, &mut fonts, 1.0), texts(), RED);
         draw(&mut d);
-        let y = LINE_Y + 20.0;
+        let y = LINE_Y + 30.0;
         // The left edge by a tenth of the whole.
         let (a, b) = (d.x(0.0) + 3.0, d.x(1.0) + 3.0);
         d.down(a, y);
@@ -1389,7 +1532,7 @@ mod tests {
         d.turn(true);
         d.turn(true);
         assert_eq!(d.plan.pieces[0].frames, 0..600);
-        d.add(What::Shape(Shape::Ring), 0.3, texts());
+        d.add(What::Shape(Shape::Ring), 0.3, LOOKS[0]);
         draw(&mut d);
         let v = d.view();
         d.down(v.mid().0, v.mid().1);
@@ -1401,7 +1544,7 @@ mod tests {
     #[test]
     fn typing_replaces_the_first_text() {
         let mut d = desk();
-        d.press(Do::Text, texts());
+        d.press(Do::Text(0), texts());
         for c in ["H", "i"] {
             assert!(d.letter(c));
         }
@@ -1421,12 +1564,16 @@ mod tests {
         let mut pix = Pixmap::new(W as u32, H as u32).unwrap();
         let mut fonts = Fonts::default();
         let mut draw = |d: &mut Desk| d.draw(&mut Canvas::new(&mut pix, &mut fonts, 1.0), texts(), RED);
-        d.press(Do::Text, texts());
+        d.press(Do::Text(0), texts());
         d.letter("abc");
         draw(&mut d);
         // Beside it: nothing is chosen any more.
-        d.down(300.0, 80.0);
-        d.up(300.0, 80.0, texts());
+        // An empty place at the side changes nothing.
+        d.down(RIGHT.x + 90.0, RIGHT.bottom() - 20.0);
+        d.up(RIGHT.x + 90.0, RIGHT.bottom() - 20.0, texts());
+        assert_eq!(d.pick, Pick::Mark(0));
+        d.down(FILM.x + 60.0, PLAY);
+        d.up(FILM.x + 60.0, PLAY, texts());
         assert_eq!(d.pick, Pick::None);
         let (x, y) = d.view().mid();
         for writing in [false, true] {
@@ -1478,6 +1625,7 @@ mod tests {
             };
             d.plan.marks.clear();
             d.pick = Pick::Piece(0);
+            d.tab = Tab::Media;
             shot(&mut d, "1 empty");
             d.jump(3.0);
             d.split();
@@ -1485,11 +1633,12 @@ mod tests {
             d.split();
             shot(&mut d, "2 split");
             d.pick = Pick::None;
-            d.stickers = true;
+            d.tab = Tab::Stickers;
             shot(&mut d, "3 stickers");
             d.press(Do::Shape(0), t);
             d.plan.marks[0].x = 0.3;
-            d.press(Do::Text, t);
+            d.tab = Tab::Text;
+            d.press(Do::Text(0), t);
             d.letter("Бабка погналась за Джейсоном");
             d.plan.marks[1].time.end = 9.0;
             shot(&mut d, "4 text");

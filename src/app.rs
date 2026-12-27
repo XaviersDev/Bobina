@@ -1166,7 +1166,7 @@ impl App {
                 }
             } else if let (true, Some(d)) = (edit::is_picture(&p), &mut self.desk) {
                 match edit::look::picture(&p) {
-                    Ok(x) => d.add_picture(x, self.t),
+                    Ok(x) => d.add_picture(x),
                     Err(e) => self.fail(&e),
                 }
             }
@@ -1179,8 +1179,7 @@ impl App {
     fn ask(&mut self, a: Ask) -> Option<Later> {
         match a {
             Ask::Move => return Some(Later::Move),
-            Ask::Picture => return Some(Later::Choose(false)),
-            Ask::Video => return Some(Later::Choose(true)),
+            Ask::Import => return Some(Later::Choose(false)),
             Ask::Back => self.leave(),
             Ask::Save => self.make(),
             Ask::Minimize => self.act(Act::Minimize),
@@ -1657,7 +1656,7 @@ enum Later {
     Delete(usize),
     Move,
     Exit,
-    /// A film, or a picture to lie over one.
+    /// Only a film, or a picture as well.
     Choose(bool),
 }
 
@@ -1696,11 +1695,11 @@ fn later(hwnd: HWND, l: Later) {
         Later::Choose(film) => {
             let Some((now, name)) = with(|a| {
                 let beside = a.desk.as_ref().and_then(|d| d.films[0].src.path.parent().map(Into::into));
-                (beside.unwrap_or(a.set.folder.clone()), if film { a.t.video } else { a.t.picture })
+                (beside.unwrap_or(a.set.folder.clone()), if film { a.t.video } else { a.t.media })
             }) else {
                 return;
             };
-            let kinds = if film { "*.mp4;*.mov;*.m4v" } else { "*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif" };
+            let kinds = if film { "*.mp4;*.mov;*.m4v" } else { "*.mp4;*.mov;*.m4v;*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif" };
             if let Some(p) = files::choose_file(hwnd, &now, name, kinds) {
                 with(|a| a.take_in(vec![p]));
             }
@@ -2036,12 +2035,11 @@ unsafe extern "system" fn main_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 let d = a.desk.as_ref()?;
                 let on = d.gripped().or_else(|| d.mouse.and_then(|m| d.hit(m.0, m.1)));
                 Some(match on {
-                    None | Some(Do::Empty | Do::Move) => IDC_ARROW,
+                    None | Some(Do::Empty | Do::Move | Do::Sheet) => IDC_ARROW,
                     Some(Do::Left(_) | Do::Right(_) | Do::Begin(_) | Do::End(_)) => IDC_SIZEWE,
                     Some(Do::View(n)) if d.writes(n) => IDC_IBEAM,
                     Some(Do::View(_)) => IDC_SIZEALL,
                     Some(Do::Handle(_)) => IDC_SIZENWSE,
-                    Some(Do::Card) => IDC_ARROW,
                     _ => IDC_HAND,
                 })
             });

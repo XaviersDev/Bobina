@@ -4,6 +4,7 @@ use crate::error::{Error, Result};
 use crate::gfx::{rounded, Area, Fonts, Rgba, Weight};
 use std::ops::Range;
 use std::path::Path;
+use std::rc::Rc;
 use std::sync::Arc;
 use tiny_skia::{FillRule, IntSize, LineCap, LineJoin, Paint, PathBuilder, Pixmap, PixmapPaint, Stroke, Transform};
 use windows::core::{w, HSTRING};
@@ -238,7 +239,8 @@ fn shape(s: Shape, px: f32, ink: Rgba) -> Option<Pixmap> {
     Some(p)
 }
 
-fn scaled(from: &Pixmap, px: f32) -> Option<Pixmap> {
+/// A picture in another height.
+pub fn scaled(from: &Pixmap, px: f32) -> Option<Pixmap> {
     let k = px / from.height() as f32;
     let (w, h) = ((from.width() as f32 * k).round().clamp(1.0, 16_000.0), px.round().max(1.0));
     // Halved until the rest can be done without holes.
@@ -268,18 +270,42 @@ fn halve(p: &Pixmap) -> Option<Pixmap> {
     Pixmap::from_vec(out, IntSize::from_wh(w, h)?)
 }
 
+/// What Windows needs to draw. Setting it up takes longer than all the drawing.
+struct Tools {
+    wic: IWICImagingFactory,
+    d2d: ID2D1Factory,
+    dw: IDWriteFactory,
+}
+
+impl Tools {
+    fn get() -> Result<Rc<Self>> {
+        thread_local!(static KEPT: std::cell::RefCell<Option<Rc<Tools>>> = const { std::cell::RefCell::new(None) });
+        if let Some(t) = KEPT.with(|k| k.borrow().clone()) {
+            return Ok(t);
+        }
+        let t = Rc::new(unsafe {
+            Self {
+                wic: CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?,
+                d2d: D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?,
+                dw: DWriteCreateFactory(DWRITE_FACTORY_TYPE_ISOLATED)?,
+            }
+        });
+        KEPT.with(|k| *k.borrow_mut() = Some(t.clone()));
+        Ok(t)
+    }
+}
+
 /// Windows draws these, as only its own font has them in colour.
 pub fn emoji(s: &str, px: u32) -> Option<Pixmap> {
     draw_emoji(s, px.clamp(4, 4000)).map_err(|e| tracing::warn!("sticker: {e}")).ok()
 }
 
 fn draw_emoji(s: &str, px: u32) -> Result<Pixmap> {
+    let tools = Tools::get()?;
     unsafe {
-        let wic: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
         // A little larger: some stick out of their field.
         let side = px + px / 4;
-        let bmp = wic.CreateBitmap(side, px, &GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad)?;
-        let d2d: ID2D1Factory = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
+        let bmp = tools.wic.CreateBitmap(side, px, &GUID_WICPixelFormat32bppPBGRA, WICBitmapCacheOnLoad)?;
         let props = D2D1_RENDER_TARGET_PROPERTIES {
             r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
             pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
@@ -287,10 +313,9 @@ fn draw_emoji(s: &str, px: u32) -> Result<Pixmap> {
             dpiY: 96.0,
             ..Default::default()
         };
-        let rt = d2d.CreateWicBitmapRenderTarget(&bmp, &props)?;
-        let dw: IDWriteFactory = DWriteCreateFactory(DWRITE_FACTORY_TYPE_ISOLATED)?;
+        let rt = tools.d2d.CreateWicBitmapRenderTarget(&bmp, &props)?;
         let size = px as f32 * 0.74;
-        let f = dw.CreateTextFormat(w!("Segoe UI Emoji"), None, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, w!(""))?;
+        let f = tools.dw.CreateTextFormat(w!("Segoe UI Emoji"), None, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, size, w!(""))?;
         f.SetTextAlignment(DWRITE_TEXT_ALIGNMENT_CENTER)?;
         f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
         let white = rt.CreateSolidColorBrush(&D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }, None)?;
