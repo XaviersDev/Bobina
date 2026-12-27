@@ -153,7 +153,9 @@ fn watch(fps: u32, news: &News) {
             away = if front() == t.pid { 0 } else { away + 1 };
             if away >= 4 {
                 tracing::info!("the game is left");
-                trial = None;
+                if let Some(t) = trial.take() {
+                    t._through.end();
+                }
             }
         }
         if n % 4 != 0 {
@@ -178,7 +180,7 @@ fn watch(fps: u32, news: &News) {
                 let with = paces.iter().sum::<f32>() / paces.len() as f32;
                 let mut t = trial.take().unwrap();
                 paces.clear();
-                drop(t._through);
+                t._through.end();
                 let Some(free) = alone(&mut stats) else { continue };
                 if t.price.dear(with, free, Instant::now()) {
                     tracing::info!("the compositor costs too much: {with:.0} images a second with it, {free:.0} without");
@@ -195,9 +197,13 @@ fn watch(fps: u32, news: &News) {
                 // It costs nothing, so a little is enough.
                 if after < t.before * 1.05 {
                     never = (t.pid, Instant::now() + REST);
-                    trial = None;
+                    known::set(t.pid, false);
+                    if let Some(t) = trial.take() {
+                        t._through.end();
+                    }
                 } else {
                     NEEDS.store(t.pid, Ordering::Relaxed);
+                    known::set(t.pid, true);
                     ALONE.store(t.price.alone.to_bits(), Ordering::Relaxed);
                 }
             }
@@ -208,7 +214,8 @@ fn watch(fps: u32, news: &News) {
         let (Some(got), Some(shown)) = (got, shown) else { continue };
         short = if misses(got, shown, fps) { short + 1 } else { 0 };
         let pid = front();
-        if short < 2 || pid == never.0 && Instant::now() < never.1 || Instant::now() < rest {
+        // A game that needed it before does not have to show that twice.
+        if short < 2 && !(short == 1 && known::has(pid)) || pid == never.0 && Instant::now() < never.1 || Instant::now() < rest {
             continue;
         }
         short = 0;
@@ -256,25 +263,126 @@ fn effect(red: f32) -> bool {
     unsafe { MagSetFullscreenColorEffect(&m) }.as_bool()
 }
 
+/// Who wants it, and since when nobody does.
+struct Wish {
+    holders: u32,
+    left: Option<Instant>,
+    runs: bool,
+}
+
+static WISH: Mutex<Wish> = Mutex::new(Wish { holders: 0, left: None, runs: false });
+
+/// Every change of the way makes a game stumble for seconds. A recording that ends is often followed by the next.
+const LINGER: Duration = Duration::from_secs(4);
+
+/// All of the effect belongs to one thread, which goes with it.
+fn hold(tell: std::sync::mpsc::Sender<bool>) {
+    let ok = unsafe { MagInitialize() }.as_bool() && effect(0.9999);
+    tracing::info!("through the compositor: {ok}");
+    THROUGH.store(ok, Ordering::Release);
+    let _ = tell.send(ok);
+    loop {
+        {
+            let mut w = WISH.lock().unwrap();
+            if !ok || w.holders == 0 && w.left.is_none_or(|t| Instant::now() >= t) {
+                THROUGH.store(false, Ordering::Release);
+                effect(1.0);
+                unsafe {
+                    let _ = MagUninitialize();
+                }
+                w.runs = false;
+                if ok {
+                    tracing::info!("no longer through the compositor");
+                }
+                return;
+            }
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
 impl Through {
     pub fn new() -> Option<Self> {
-        if !unsafe { MagInitialize() }.as_bool() {
-            return None;
-        }
+        let told = {
+            let mut w = WISH.lock().unwrap();
+            w.holders += 1;
+            if w.runs {
+                return Some(Self);
+            }
+            w.runs = true;
+            let (tx, rx) = std::sync::mpsc::channel();
+            let _ = std::thread::Builder::new().name("compositor".into()).spawn(move || hold(tx));
+            rx
+        };
         let t = Self;
-        let ok = effect(0.9999);
-        tracing::info!("through the compositor: {ok}");
-        THROUGH.store(ok, Ordering::Relaxed);
-        ok.then_some(t)
+        told.recv_timeout(Duration::from_secs(2)).unwrap_or(false).then_some(t)
+    }
+
+    /// Gives it up at once, not a while later.
+    pub fn end(self) {
+        drop(self);
+        quit();
     }
 }
 
 impl Drop for Through {
     fn drop(&mut self) {
-        THROUGH.store(false, Ordering::Relaxed);
-        effect(1.0);
+        let mut w = WISH.lock().unwrap();
+        w.holders -= 1;
+        w.left = Some(Instant::now() + LINGER);
+    }
+}
+
+/// Waits until nothing goes through the compositor any more, unless somebody still wants it.
+pub fn quit() {
+    for _ in 0..50 {
+        {
+            let mut w = WISH.lock().unwrap();
+            if !w.runs || w.holders > 0 {
+                return;
+            }
+            w.left = None;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// The names of the games that needed the way through the compositor, so that the next recording has it at once.
+mod known {
+    use crate::settings::data_dir;
+    use windows::core::PWSTR;
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION};
+
+    fn name(pid: u32) -> Option<String> {
+        let (mut buf, mut n) = ([0u16; 1024], 1024);
         unsafe {
-            let _ = MagUninitialize();
+            let p = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+            let r = QueryFullProcessImageNameW(p, PROCESS_NAME_FORMAT(0), PWSTR(buf.as_mut_ptr()), &mut n);
+            let _ = CloseHandle(p);
+            r.ok()?;
+        }
+        let path = String::from_utf16_lossy(&buf[..n as usize]).to_lowercase();
+        path.rsplit('\\').next().map(Into::into)
+    }
+
+    fn list() -> Vec<String> {
+        std::fs::read_to_string(data_dir().join("generated.txt")).unwrap_or_default().lines().map(Into::into).collect()
+    }
+
+    pub fn has(pid: u32) -> bool {
+        name(pid).is_some_and(|n| list().contains(&n))
+    }
+
+    pub fn set(pid: u32, on: bool) {
+        let Some(n) = name(pid) else { return };
+        let mut l = list();
+        if l.contains(&n) != on {
+            l.retain(|o| *o != n);
+            if on {
+                l.push(n);
+            }
+            let _ = std::fs::write(data_dir().join("generated.txt"), l.join("\n"));
         }
     }
 }

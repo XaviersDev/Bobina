@@ -103,6 +103,16 @@ pub fn make_device(info: &DisplayInfo) -> Result<(ID3D11Device, ID3D11DeviceCont
 
 impl Screen {
     pub fn open(name: &str, gpu: &Gpu, pointer: bool, fps: u32) -> Result<Self> {
+        let guard = Guard::new(fps);
+        if fps > 0 && guard::needed() && !exclusive() {
+            // The way is known, so it is not opened twice.
+            for _ in 0..30 {
+                if guard::THROUGH.load(Ordering::Acquire) {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
         let mut s = Self {
             name: name.to_string(),
             live: None,
@@ -110,7 +120,7 @@ impl Screen {
             no_wgc: false,
             no_dup: false,
             retry: Instant::now(),
-            guard: Guard::new(fps),
+            guard,
             w: 0,
             h: 0,
             turn: 1,
@@ -153,7 +163,7 @@ impl Screen {
             if same { (gpu.device.clone(), gpu.context.clone()) } else { make_device(&info)? };
         let mut way = None;
         let through = guard::THROUGH.load(Ordering::Relaxed);
-        if self.light(&info, gpu) || through && !self.no_wgc {
+        if self.light(&info, gpu) || through && self.fps > 0 && !self.no_wgc {
             match wgc::Wgc::open(&info, &device, &context, pointer, self.fps, if through { wgc::POOL_THROUGH } else { wgc::POOL }) {
                 Ok(g) => way = Some(Way::Wgc(g)),
                 Err(e) if self.no_dup => return Err(e),

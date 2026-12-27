@@ -104,4 +104,5 @@ fn main() {
     if let Err(e) = app::run(show, !has("--updated")) {
         tracing::error!("{e}");
     }
+    capture::guard::quit();
 }
