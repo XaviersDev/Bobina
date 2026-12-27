@@ -1,6 +1,7 @@
 use crate::capture::Image;
 use crate::encoder::convert::Converter;
 use crate::encoder::detect::load_nvenc_api;
+use crate::encoder::shade::Shade;
 use crate::encoder::nvenc_sys::*;
 use crate::encoder::{EncodedPacket, EncoderConfig};
 use crate::error::{Error, Result};
@@ -24,6 +25,7 @@ pub struct NvencEncoder {
     input: ID3D11Texture2D,
     registered: NvEncRegisteredPtr,
     converter: Converter,
+    shade: Option<Shade>,
     pub config: EncoderConfig,
     frame_idx: u32,
     sequence_params: Vec<u8>,
@@ -119,7 +121,14 @@ impl NvencEncoder {
             encode_cfg.rcParams.maxBitRate = bps;
             encode_cfg.rcParams.vbvBufferSize = bps;
             encode_cfg.rcParams.targetQuality = quality(config.codec);
-            // Two passes and adaptive quantization stay off: either takes 35 MB of video memory.
+            // Two passes and adaptive quantization stay off: either takes 35 MB of video memory. `Shade` does the
+            // part of the latter that can be seen.
+            let shade = Shade::new(device, context, config.codec, (config.input_width, config.input_height), (out_w, out_h), config.turn)
+                .map_err(|e| tracing::warn!("shade: {e}"))
+                .ok();
+            if shade.is_some() {
+                encode_cfg.rcParams.qpMapMode = NV_ENC_QP_MAP_DELTA;
+            }
 
             // Without this only the first frame is one that a player can start from: the presets ask for whole
             // pictures now and then, but not for ones that nothing before them is needed for.
@@ -283,6 +292,7 @@ impl NvencEncoder {
                 input,
                 registered,
                 converter,
+                shade,
                 config: EncoderConfig {
                     width: out_w,
                     height: out_h,
@@ -297,6 +307,9 @@ impl NvencEncoder {
     /// Frames of another size are fitted into the same video, with black bars where the shape differs.
     pub fn set_input(&mut self, device: &ID3D11Device, context: &ID3D11DeviceContext, w: u32, h: u32, turn: i32) -> Result<()> {
         self.converter = Converter::new(device, context, w, h, self.config.width, self.config.height, turn)?;
+        if let Some(s) = &mut self.shade {
+            s.set_input(w, h, turn)?;
+        }
         self.config.input_width = w;
         self.config.input_height = h;
         Ok(())
@@ -309,7 +322,12 @@ impl NvencEncoder {
     /// Takes over an image. It is encoded by the next call of `encode`, and by all after it until another comes.
     pub fn load(&mut self, image: &Image) -> Result<()> {
         // The last encode has ended by now, so its input may be overwritten.
-        self.converter.convert(image, &self.input)
+        self.converter.convert(image, &self.input)?;
+        if let Some(Err(e)) = self.shade.as_mut().map(|s| s.look(image)) {
+            tracing::warn!("shade: {e}");
+            self.shade = None;
+        }
+        Ok(())
     }
 
     pub fn encode(&mut self, pts_100ns: u64, force_idr: bool) -> Result<Option<EncodedPacket>> {
@@ -363,6 +381,9 @@ impl NvencEncoder {
                 pictureStruct: NV_ENC_PIC_STRUCT_FRAME,
                 ..Default::default()
             };
+            if let Some(s) = &self.shade {
+                (pic.rest[PIC_QP_MAP], pic.rest[PIC_QP_MAP + 1]) = (s.deltas.as_ptr() as u64, s.deltas.len() as u64);
+            }
             self.frame_idx = self.frame_idx.wrapping_add(1);
 
             let enc_status = encode_fn(self.encoder, &mut pic);

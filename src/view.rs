@@ -700,8 +700,8 @@ impl Ui {
             ),
             Pick::Size => (
                 t.size,
-                SIZES.iter().map(|n| if *n == 0 { t.native.into() } else { short_size(*n) }).collect(),
-                find(&SIZES, s.size),
+                sizes(d).iter().map(|n| if *n == 0 { t.native.into() } else { short_size(*n) }).collect(),
+                sizes(d).iter().position(|n| *n == s.size).unwrap_or(0),
             ),
             Pick::Rate => (t.rate, RATES.iter().map(|n| format!("{n} fps")).collect(), find(&RATES, s.fps)),
             Pick::Bitrate => (
@@ -814,17 +814,26 @@ fn short_size(n: u32) -> String {
     if n == 2160 { "4K".into() } else { format!("{n}p") }
 }
 
+fn screen_height(d: &Data) -> Option<u32> {
+    let s = d.screens.iter().find(|x| x.0 == d.set.display).or(d.screens.first());
+    s.and_then(|s| s.1.rsplit(' ').next()?.parse().ok())
+}
+
+/// The sizes there are on this screen: nothing is made larger than it is.
+fn sizes(d: &Data) -> Vec<u32> {
+    let most = screen_height(d).unwrap_or(u32::MAX);
+    SIZES.into_iter().filter(|n| *n <= most).collect()
+}
+
 /// `short` is for the home page: the real height of the screen instead of "Same as screen".
 fn size_name(d: &Data, short: bool) -> String {
-    if d.set.size != 0 {
+    if d.set.size != 0 && sizes(d).contains(&d.set.size) {
         return short_size(d.set.size);
     }
     if !short {
         return d.t.native.into();
     }
-    let s = d.screens.iter().find(|x| x.0 == d.set.display).or(d.screens.first());
-    let h = s.and_then(|s| s.1.rsplit(' ').next()?.parse::<u32>().ok());
-    h.map_or_else(|| "1080p".into(), short_size)
+    screen_height(d).map_or_else(|| "1080p".into(), short_size)
 }
 
 fn screen_name(d: &Data) -> String {

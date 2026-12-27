@@ -377,6 +377,7 @@ mod layout_tests {
     fn structures_match_the_header() {
         assert_eq!(size_of::<NV_ENC_RC_PARAMS>(), 128);
         assert_eq!(offset_of!(NV_ENC_RC_PARAMS, averageBitRate), 20);
+        assert_eq!(offset_of!(NV_ENC_RC_PARAMS, qpMapMode), 96);
         assert_eq!(offset_of!(NV_ENC_RC_PARAMS, minQP), 40);
         assert_eq!(offset_of!(NV_ENC_RC_PARAMS, targetQuality), 88);
         assert_eq!(offset_of!(NV_ENC_RC_PARAMS, lookaheadDepth), 90);
@@ -623,6 +624,10 @@ pub struct NV_ENC_PIC_PARAMS {
     /// Codec settings, motion hints and reserved space. All of it stays zero, but the driver reads it.
     pub rest: [u64; 410],
 }
+
+/// Where in `rest` the address of the map with a step for each block stands; its size follows.
+pub const PIC_QP_MAP: usize = (1712 - 80) / 8;
+pub const NV_ENC_QP_MAP_DELTA: u32 = 2;
 
 impl Default for NV_ENC_PIC_PARAMS {
     fn default() -> Self {

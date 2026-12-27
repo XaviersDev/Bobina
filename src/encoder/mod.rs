@@ -4,6 +4,7 @@ mod mf;
 mod nvenc;
 #[allow(non_snake_case, non_camel_case_types, dead_code)]
 mod nvenc_sys;
+mod shade;
 
 pub use detect::{cards, open_gpu, Card, Gpu, NVIDIA};
 

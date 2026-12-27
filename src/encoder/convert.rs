@@ -198,6 +198,24 @@ impl Converter {
         }
     }
 
+    /// Gives the same picture as one with the size `out`, but small, on the part `cover` of it.
+    pub fn shrinking(
+        device: &ID3D11Device,
+        context: &ID3D11DeviceContext,
+        from: (u32, u32),
+        out: (u32, u32),
+        small: (u32, u32),
+        cover: (f32, f32),
+        turn: i32,
+    ) -> Result<Self> {
+        let mut c = Self::new(device, context, from.0, from.1, small.0, small.1, turn)?;
+        let r = fit(if matches!(turn, 2 | 4) { (from.1, from.0) } else { from }, out);
+        let across = |v: i32| (v as f32 / out.0 as f32 * cover.0 * small.0 as f32).round() as i32;
+        let down = |v: i32| (v as f32 / out.1 as f32 * cover.1 * small.1 as f32).round() as i32;
+        c.to = RECT { left: across(r.left), top: down(r.top), right: across(r.right), bottom: down(r.bottom) };
+        Ok(c)
+    }
+
     /// Turns an image into the encoder's colours, with the pointer on it.
     pub fn convert(&mut self, image: &Image, dst: &ID3D11Texture2D) -> Result<()> {
         let whole = RECT { left: 0, top: 0, right: self.from.0, bottom: self.from.1 };
