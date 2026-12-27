@@ -95,7 +95,7 @@ pub struct Settings {
     pub format: Format,
     pub cursor: bool,
     /// Also the frames that DLSS adds, though a game then loses up to a quarter of its own.
-    pub added: bool,
+    pub dlss: bool,
     pub replay: bool,
     pub replay_sec: u32,
     pub sound: bool,
@@ -148,7 +148,7 @@ impl Default for Settings {
             codec: Codec::H264,
             format: Format::Mp4,
             cursor: true,
-            added: false,
+            dlss: true,
             replay: false,
             replay_sec: 120,
             sound: true,

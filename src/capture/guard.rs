@@ -114,7 +114,7 @@ static ALONE: AtomicU32 = AtomicU32::new(0);
 
 /// Whether the frames that DLSS adds are wanted. On cards that show them past the compositor there is no way to them
 /// that costs nothing: led through it, the screen changes about 60 times a second and the game waits for that.
-pub static ADDED: AtomicBool = AtomicBool::new(false);
+pub static ADDED: AtomicBool = AtomicBool::new(true);
 
 /// Whether that is the one in front.
 pub fn needed() -> bool {
