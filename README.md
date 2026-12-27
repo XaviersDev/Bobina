@@ -7,7 +7,7 @@ Screen recorder with instant replay for Windows. Written in Rust. NVIDIA, AMD an
 ![Overlay](docs/img/en.webp)
 
 - recording and instant replay
-- an editor: trim, split, join, texts, stickers and pictures. The video is copied as it is; only the frames next to a cut and those with something on them are encoded again
+- an editor: trim, split, join, texts, stickers and pictures. The video is copied as it is; only the frames next to a cut and those with something on them are encoded again. The film can be made 16:9, 9:16, 1:1, 4:5 or 4:3, and other videos can be joined in; those are encoded anew
 - H.264, HEVC, AV1, up to 4K and 240 fps
 - HEVC and AV1 with 10 bits a colour on NVIDIA
 - the frames that DLSS adds are recorded too
@@ -44,7 +44,7 @@ Rust and Visual Studio Build Tools, then `build.bat`.
 
 The website is built by `python site/build.py`; another address can be given as the first argument.
 
-GitHub builds the releases: `git tag v0.4.5`, `git push --tags`, or a new release on the website with that tag. The program takes its updates from there and checks the SHA-256.
+GitHub builds the releases: `git tag v0.5.0`, `git push --tags`, or a new release on the website with that tag. The program takes its updates from there and checks the SHA-256.
 
 ## Origin
 
