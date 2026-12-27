@@ -219,12 +219,9 @@ impl Decoder {
     }
 }
 
-/// The sound of a film between two moments: two channels, 48 000 a second.
-pub fn sound(path: &Path, from: f64, to: f64) -> Result<Vec<[f32; 2]>> {
+/// Hands over the whole sound of a film from its beginning on: two channels, 48 000 a second.
+pub fn sound(path: &Path, each: &mut dyn FnMut(&[[f32; 2]]) -> Result<()>) -> Result<()> {
     start()?;
-    let mut raw: Vec<[f32; 2]> = Vec::new();
-    let mut begin = None;
-    let rate;
     unsafe {
         let r = MFCreateSourceReaderFromURL(&HSTRING::from(path.as_os_str()), None)?;
         let track = MF_SOURCE_READER_FIRST_AUDIO_STREAM.0 as u32;
@@ -235,17 +232,20 @@ pub fn sound(path: &Path, from: f64, to: f64) -> Result<Vec<[f32; 2]>> {
         t.SetGUID(&MF_MT_SUBTYPE, &MFAudioFormat_Float)?;
         r.SetCurrentMediaType(track, None, &t)?;
         let t = r.GetCurrentMediaType(track)?;
-        rate = t.GetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND)?.max(1) as f64;
+        let rate = t.GetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND)?.max(1);
         let ch = t.GetUINT32(&MF_MT_AUDIO_NUM_CHANNELS)?.max(1) as usize;
-        // A little earlier: a decoder needs a frame to get going.
-        let early = ((from - 0.1).max(0.0) * 1e7) as i64;
-        r.SetCurrentPosition(&windows::core::GUID::zeroed(), &windows::core::PROPVARIANT::from(early))?;
+        let mut line = Resampler::new(rate);
+        let mut out = Vec::new();
+        let mut first = true;
         loop {
             let (mut flags, mut time, mut x) = (0, 0, None);
             r.ReadSample(track, 0, None, Some(&mut flags), Some(&mut time), Some(&mut x))?;
             if let Some(x) = x {
-                let at = time as f64 / 1e7;
-                begin.get_or_insert(at);
+                let mut raw = Vec::new();
+                if std::mem::take(&mut first) {
+                    // What comes late begins with silence.
+                    raw.resize((time.max(0) as f64 / 1e7 * rate as f64).round() as usize, [0.0; 2]);
+                }
                 let b = x.ConvertToContiguousBuffer()?;
                 let (mut p, mut n) = (std::ptr::null_mut(), 0);
                 b.Lock(&mut p, None, Some(&mut n))?;
@@ -257,50 +257,97 @@ pub fn sound(path: &Path, from: f64, to: f64) -> Result<Vec<[f32; 2]>> {
                     _ => [c[0], c[1]],
                 }));
                 b.Unlock()?;
-                if at > to + 0.1 {
-                    break;
-                }
+                line.push(&raw, &mut out);
             }
-            if flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0 {
-                break;
+            let end = flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0;
+            if end {
+                line.push(&[[0.0; 2]; 16], &mut out);
+            }
+            if end || out.len() >= 1 << 15 {
+                each(&out)?;
+                out.clear();
+            }
+            if end {
+                return Ok(());
             }
         }
     }
-    let begin = begin.unwrap_or(from);
-    let count = ((to - from) * 48_000.0).round().max(0.0) as usize;
-    Ok((0..count).map(|n| between(&raw, (from - begin + n as f64 / 48_000.0) * rate)).collect())
 }
 
-/// The value between samples, from the sixteen around it.
-fn between(v: &[[f32; 2]], at: f64) -> [f32; 2] {
-    let i = at.floor();
-    let part = at - i;
-    let get = |n: i64| usize::try_from(n).ok().and_then(|n| v.get(n)).copied().unwrap_or([0.0; 2]);
-    if part.abs() < 1e-6 {
-        return get(i as i64);
+/// Brings sound to 48 000 samples a second.
+struct Resampler {
+    rate: u32,
+    /// The weights of the sixteen samples around a place, for each place between two samples that comes up.
+    table: Vec<[f32; 16]>,
+    held: Vec<[f32; 2]>,
+    /// The next place, in parts of `table.len()` of a sample of `held`.
+    at: usize,
+    step: usize,
+}
+
+impl Resampler {
+    fn new(rate: u32) -> Self {
+        let (mut a, mut b) = (rate, 48_000);
+        while b > 0 {
+            (a, b) = (b, a % b);
+        }
+        let (parts, step) = ((48_000 / a) as usize, (rate / a) as usize);
+        // Going down, what cannot be kept has to be taken out first.
+        let cut = (48_000.0 / rate as f64).min(1.0);
+        let table = (0..parts)
+            .map(|p| {
+                let w: Vec<f64> = (0..16)
+                    .map(|k| {
+                        let x = (k as f64 - 7.0 - p as f64 / parts as f64) * std::f64::consts::PI;
+                        let s = if x.abs() < 1e-9 { cut } else { (x * cut).sin() / x };
+                        s * (0.5 + 0.5 * (x / 8.5).cos())
+                    })
+                    .collect();
+                let all: f64 = w.iter().sum();
+                std::array::from_fn(|k| (w[k] / all) as f32)
+            })
+            .collect();
+        Self { rate, table, held: vec![[0.0; 2]; 7], at: 0, step }
     }
-    let mut out = [0.0f64; 2];
-    for k in -7..=8 {
-        let x = (k as f64 - part) * std::f64::consts::PI;
-        let w = x.sin() / x * (0.5 + 0.5 * (x / 8.5).cos());
-        let s = get(i as i64 + k);
-        out[0] += s[0] as f64 * w;
-        out[1] += s[1] as f64 * w;
+
+    fn push(&mut self, v: &[[f32; 2]], out: &mut Vec<[f32; 2]>) {
+        if self.rate == 48_000 {
+            out.extend_from_slice(v);
+            return;
+        }
+        self.held.extend_from_slice(v);
+        let parts = self.table.len();
+        while self.at / parts + 16 <= self.held.len() {
+            let i = self.at / parts;
+            let mut s = [0.0f32; 2];
+            for (h, w) in self.held[i..i + 16].iter().zip(&self.table[self.at % parts]) {
+                s[0] += h[0] * w;
+                s[1] += h[1] * w;
+            }
+            out.push(s);
+            self.at += self.step;
+        }
+        let gone = (self.at / parts).min(self.held.len());
+        self.held.drain(..gone);
+        self.at -= gone * parts;
     }
-    out.map(|v| v as f32)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::between;
+    use super::Resampler;
 
     #[test]
     fn a_tone_keeps_its_shape_at_another_rate() {
-        let tone = |t: f64| (t * 1000.0 * std::f64::consts::TAU).sin() as f32;
-        let v: Vec<[f32; 2]> = (0..4410).map(|n| [tone(n as f64 / 44_100.0); 2]).collect();
-        for n in 200..4000 {
-            let got = between(&v, n as f64 / 48_000.0 * 44_100.0)[0];
-            assert!((got - tone(n as f64 / 48_000.0)).abs() < 0.01, "{n}");
+        for rate in [44_100u32, 32_000, 96_000, 48_000] {
+            let tone = |t: f64| (t * 1000.0 * std::f64::consts::TAU).sin() as f32;
+            let v: Vec<[f32; 2]> = (0..rate / 5).map(|n| [tone(n as f64 / rate as f64); 2]).collect();
+            let (mut r, mut out) = (Resampler::new(rate), Vec::new());
+            v.chunks(777).for_each(|c| r.push(c, &mut out));
+            assert!(out.len() > 9500 && out.len() <= 9600, "{rate}: {}", out.len());
+            for (n, s) in out.iter().enumerate().skip(200) {
+                assert!((s[0] - tone(n as f64 / 48_000.0)).abs() < 0.02, "{rate} {n}");
+            }
         }
     }
 }

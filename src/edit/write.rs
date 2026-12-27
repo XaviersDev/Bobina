@@ -13,11 +13,67 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 
-#[derive(Clone, Debug, PartialEq)]
+/// How a film lies in the picture: 1 is as large as it can be without losing an edge.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Place {
+    pub zoom: f32,
+    /// How far its middle is from that of the picture, as parts of the width and the height.
+    pub x: f32,
+    pub y: f32,
+}
+
+impl Default for Place {
+    fn default() -> Self {
+        Self { zoom: 1.0, x: 0.0, y: 0.0 }
+    }
+}
+
+impl Place {
+    /// Left, top, width and height of a film of `from` points in a picture of `to`.
+    pub fn rect(&self, from: (u32, u32), to: (f32, f32)) -> [f32; 4] {
+        let k = (to.0 / from.0 as f32).min(to.1 / from.1 as f32) * self.zoom;
+        let (w, h) = (from.0 as f32 * k, from.1 as f32 * k);
+        [(to.0 - w) / 2.0 + self.x * to.0, (to.1 - h) / 2.0 + self.y * to.1, w, h]
+    }
+
+    /// The zoom at which nothing of the picture stays empty.
+    pub fn full(from: (u32, u32), to: (u32, u32)) -> f32 {
+        let (a, b) = (to.0 as f32 / from.0 as f32, to.1 as f32 / from.1 as f32);
+        a.max(b) / a.min(b)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Default)]
 pub struct Piece {
     pub src: usize,
     pub frames: Range<usize>,
+    pub place: Place,
 }
+
+/// What is to be written.
+#[derive(Clone, Copy)]
+pub struct Film<'a> {
+    pub films: &'a [Arc<Source>],
+    pub pieces: &'a [Piece],
+    /// The times, in seconds, at which something lies over the picture.
+    pub drawn: &'a [Range<f64>],
+    pub side: (u32, u32),
+}
+
+/// Frames that have to be made.
+#[derive(Clone)]
+pub struct Shot<'a> {
+    pub s: &'a Source,
+    pub frames: Range<usize>,
+    /// When the first one comes in the new film, in seconds.
+    pub begin: f64,
+    pub place: Place,
+    /// Many of them, and nothing of the same film beside them.
+    pub long: bool,
+}
+
+/// A whole track of sound as AAC frames of 1024 samples, 48 000 a second, in two channels.
+pub type Spoken = Arc<Vec<Vec<u8>>>;
 
 /// How far the work is, seen from outside, and a way to end it early.
 #[derive(Default)]
@@ -29,13 +85,12 @@ pub struct Progress {
 
 /// Codes frames and sounds anew.
 pub trait Make {
-    /// Hands over the coded frames in order, the first of them a whole picture. `begin` is when the
-    /// first one comes in the new film, in seconds.
-    fn frames(&mut self, s: &Source, frames: Range<usize>, begin: f64, each: &mut dyn FnMut(EncodedPacket) -> Result<()>) -> Result<()>;
-    /// Parameter sets of what it makes.
+    /// Hands over the coded frames in order, the first of them a whole picture.
+    fn frames(&mut self, shot: &Shot, each: &mut dyn FnMut(EncodedPacket) -> Result<()>) -> Result<()>;
+    /// Parameter sets of what was made last.
     fn header(&self) -> Vec<u8>;
-    /// Sound between two moments as AAC frames of 1024 samples, 48 000 a second, in two channels.
-    fn sound(&mut self, s: &Source, from: f64, to: f64) -> Result<Vec<Vec<u8>>>;
+    /// The sound of a film in the one form that fits to that of all others.
+    fn sound(&mut self, s: &Source) -> Result<Spoken>;
 }
 
 /// The settings of the sound that is made here.
@@ -48,7 +103,9 @@ const BLOCK: usize = 8 << 20;
 enum Bytes {
     /// A place in a source.
     There(usize, u64, u32),
-    Here(Vec<u8>),
+    Quiet,
+    /// A frame of a track that was made.
+    Made(Spoken, usize),
 }
 
 struct Unit {
@@ -89,16 +146,49 @@ fn ordinary(entry: &[u8]) -> bool {
     aac(entry).is_some_and(|a| a.len() >= 2 && a[0] >> 3 == 2 && a[1] >> 3 & 15 == 2)
 }
 
-/// The sound of one track for the whole film, picked so that it never drifts from the picture.
-fn gather(films: &[Arc<Source>], pieces: &[Piece], track: usize, scale: u32) -> (Vec<Unit>, u64) {
+/// A track of sound to pick from: the film's own, or one that was made of it.
+enum Voice<'a> {
+    Own(&'a super::source::Track),
+    Made(Spoken),
+    None,
+}
+
+impl Voice<'_> {
+    fn count(&self) -> usize {
+        match self {
+            Self::Own(t) => t.samples.len(),
+            Self::Made(v) => v.len(),
+            Self::None => 0,
+        }
+    }
+
+    /// When a frame begins, in units of the track.
+    fn at(&self, n: usize) -> i64 {
+        match self {
+            Self::Own(t) => t.samples.get(n).map_or_else(|| t.samples.last().map_or(0, |l| l.pts + t.last as i64), |s| s.pts),
+            _ => n as i64 * 1024,
+        }
+    }
+
+    fn bytes(&self, src: usize, n: usize) -> Bytes {
+        match self {
+            Self::Own(t) => Bytes::There(src, t.samples[n].at, t.samples[n].size),
+            Self::Made(v) => Bytes::Made(v.clone(), n),
+            Self::None => Bytes::Quiet,
+        }
+    }
+}
+
+/// The sound of one track for the whole film, picked so that it never drifts from the picture. `quiet` says that
+/// silence can be put between.
+fn gather(film: &Film, voices: &[Voice], scale: u32, quiet: bool) -> (Vec<Unit>, u64) {
     let mut out: Vec<Unit> = Vec::new();
     let (mut now, mut begin, mut late) = (0i64, 0.0f64, 0u64);
-    let quiet = pieces.iter().all(|p| films[p.src].sound.get(track).is_none_or(|t| ordinary(&t.entry)));
     let wait = |out: &mut Vec<Unit>, now: &mut i64, late: &mut u64, gap: i64| {
         if gap <= 0 {
         } else if quiet {
             for _ in 0..(gap + 512) / 1024 {
-                out.push(Unit { bytes: Bytes::Here(SILENCE.to_vec()), len: 1024 });
+                out.push(Unit { bytes: Bytes::Quiet, len: 1024 });
                 *now += 1024;
             }
         } else {
@@ -109,34 +199,56 @@ fn gather(films: &[Arc<Source>], pieces: &[Piece], track: usize, scale: u32) -> 
             *now += gap;
         }
     };
-    for p in pieces {
-        let s = &films[p.src];
+    for p in film.pieces {
+        let s = &film.films[p.src];
         let (from, to) = (s.seconds(p.frames.start), s.seconds(p.frames.end));
         let end = ((begin + to - from) * scale as f64).round() as i64;
-        if let Some(t) = s.sound.get(track) {
-            // Where the source has to be so that it lies under the picture.
-            let ahead = ((from - begin) * scale as f64).round() as i64;
-            let v = &t.samples;
-            let len = |n: usize| v.get(n + 1).map_or(t.last as i64, |x| x.pts - v[n].pts).max(1);
-            let mut n = v.partition_point(|x| x.pts < now + ahead);
-            if n > 0 && now + ahead - v[n - 1].pts <= len(n - 1) / 2 {
-                n -= 1;
-            }
-            if n < v.len() {
-                let gap = (v[n].pts - ahead).min(end) - now;
-                wait(&mut out, &mut now, &mut late, if gap > len(n) / 2 { gap } else { 0 });
-            }
-            while n < v.len() && now + len(n) / 2 <= end {
-                out.push(Unit { bytes: Bytes::There(p.src, v[n].at, v[n].size), len: len(n) as u32 });
-                now += len(n);
-                n += 1;
-            }
+        // Where the source has to be so that it lies under the picture.
+        let ahead = ((from - begin) * scale as f64).round() as i64;
+        let v = &voices[p.src];
+        let len = |n: usize| (v.at(n + 1) - v.at(n)).max(1);
+        // The first frame that begins at this moment or later.
+        let (mut n, mut high) = (0, v.count());
+        while n < high {
+            let mid = (n + high) / 2;
+            if v.at(mid) < now + ahead { n = mid + 1 } else { high = mid }
+        }
+        if n > 0 && now + ahead - v.at(n - 1) <= len(n - 1) / 2 {
+            n -= 1;
+        }
+        if n < v.count() {
+            let gap = (v.at(n) - ahead).min(end) - now;
+            wait(&mut out, &mut now, &mut late, if gap > len(n) / 2 { gap } else { 0 });
+        }
+        while n < v.count() && now + len(n) / 2 <= end {
+            out.push(Unit { bytes: v.bytes(p.src, n), len: len(n) as u32 });
+            now += len(n);
+            n += 1;
         }
         let gap = end - now - 512;
         wait(&mut out, &mut now, &mut late, gap);
         begin += to - from;
     }
     (out, late)
+}
+
+/// Whether the sound of a film is of the form that is made here.
+fn plain(s: &Source) -> bool {
+    s.sound.first().is_some_and(|t| t.scale == 48_000 && aac(&t.entry).is_some_and(|a| a.starts_with(&PLAIN)))
+}
+
+/// The films whose sound has to be made anew, as it does not fit to that of the others.
+pub fn foreign(f: &Film) -> Vec<usize> {
+    let mut used: Vec<usize> = f.pieces.iter().map(|p| p.src).collect();
+    used.sort();
+    used.dedup();
+    used.retain(|n| !f.films[*n].sound.is_empty());
+    let kind = |n: usize| f.films[n].sound.iter().map(|t| (aac(&t.entry), t.scale, ordinary(&t.entry))).collect::<Vec<_>>();
+    if used.len() < 2 || used.iter().all(|n| kind(*n) == kind(used[0]) && kind(*n).iter().all(|k| k.2)) {
+        return Vec::new();
+    }
+    used.retain(|n| !plain(&f.films[*n]));
+    used
 }
 
 struct Out<'a> {
@@ -206,19 +318,31 @@ pub fn alike(a: &Source, b: &Source) -> bool {
     a.codec == b.codec && (a.w, a.h) == (b.w, b.h) && depth(a) == depth(b) && a.prefix == b.prefix
 }
 
-/// `drawn` are the times in the new film, in seconds, at which something lies over the picture.
-pub fn write(films: &[Arc<Source>], pieces: &[Piece], drawn: &[Range<f64>], to: &Path, mut make: Option<&mut dyn Make>, state: &Progress) -> Result<()> {
-    let first = &films[pieces.first().ok_or_else(|| Error::Mux("empty".into()))?.src];
-    let same = pieces.iter().all(|p| films[p.src].video.scale == first.video.scale);
-    let scale = if same { first.video.scale } else { 90_000 };
+/// Whether every piece can be taken over as it is, but for the cuts.
+pub fn copyable(f: &Film) -> bool {
+    let first = &f.films[f.pieces[0].src];
+    f.side == (first.w, first.h) && f.pieces.iter().all(|p| alike(first, &f.films[p.src]) && p.place == Place::default())
+}
 
-    // What is copied and what is made.
-    let mut parts = Vec::new();
+pub struct Bit {
+    pub src: usize,
+    pub part: Part,
+    /// What has to be added to a time of the source.
+    pub shift: f64,
+    pub place: Place,
+    pub long: bool,
+}
+
+/// What is copied and what is made.
+pub fn parts(f: &Film) -> Vec<Bit> {
+    let mut out = Vec::new();
+    let first = &f.films[f.pieces[0].src];
     let mut begin = 0.0;
-    for p in pieces {
-        let s = &films[p.src];
+    for p in f.pieces {
+        let s = &f.films[p.src];
         let t0 = s.seconds(p.frames.start);
-        let over: Vec<Range<usize>> = if alike(first, s) {
+        let own = f.side == (first.w, first.h) && alike(first, s) && p.place == Place::default();
+        let over: Vec<Range<usize>> = if own {
             // The first frame that comes at a time or behind it.
             let place = |t: f64| {
                 let (mut a, mut b) = (p.frames.start, p.frames.end);
@@ -228,58 +352,59 @@ pub fn write(films: &[Arc<Source>], pieces: &[Piece], drawn: &[Range<f64>], to: 
                 }
                 a
             };
-            drawn.iter().map(|d| place(d.start)..place(d.end)).collect()
+            f.drawn.iter().map(|d| place(d.start)..place(d.end)).collect()
         } else {
             vec![p.frames.clone()]
         };
-        parts.extend(cut::plan(s, p.frames.clone(), &over).into_iter().map(|x| (p.src, x, begin - t0)));
+        for part in cut::plan(s, p.frames.clone(), &over) {
+            let long = !own || part.frames().len() > 600;
+            out.push(Bit { src: p.src, part, shift: begin - t0, place: p.place, long });
+        }
         begin += s.seconds(p.frames.end) - t0;
     }
-    let makes = parts.iter().any(|p| matches!(p.1, Part::Make(_)));
-    if makes && make.is_none() {
+    out
+}
+
+pub fn write(film: &Film, to: &Path, mut make: Option<&mut dyn Make>, state: &Progress) -> Result<()> {
+    let Film { films, pieces, .. } = *film;
+    let first = &films[pieces.first().ok_or_else(|| Error::Mux("empty".into()))?.src];
+    let same = pieces.iter().all(|p| films[p.src].video.scale == first.video.scale);
+    let scale = if same { first.video.scale } else { 90_000 };
+    let parts = parts(film);
+    if make.is_none() && parts.iter().any(|p| matches!(p.part, Part::Make(_))) {
         return Err(Error::CodecUnsupported(first.codec.label()));
     }
 
     // The sound: copied if all of it is of one kind.
-    let kinds: Vec<_> = pieces.iter().map(|p| &films[p.src].sound).collect();
-    let count = kinds.iter().map(|k| k.len()).max().unwrap_or(0);
-    let model = kinds.iter().max_by_key(|k| k.len()).copied();
-    let single = pieces.iter().all(|p| p.src == pieces[0].src);
-    let agree = |n: usize| {
-        let m = model.and_then(|m| m.get(n)).map(|t| (aac(&t.entry), t.scale));
-        kinds.iter().filter_map(|k| k.get(n)).all(|t| m == Some((aac(&t.entry), t.scale)) && ordinary(&t.entry))
-    };
+    let strange = foreign(film);
+    let mut made = std::collections::HashMap::new();
+    for n in &strange {
+        let m = make.as_deref_mut().ok_or(Error::CodecUnsupported("AAC"))?;
+        made.insert(*n, m.sound(&films[*n])?);
+    }
+    let used = |n: usize| pieces.iter().any(|p| p.src == n);
+    let count = (0..films.len()).filter(|n| used(*n) && !strange.contains(n)).map(|n| films[n].sound.len()).max().unwrap_or(0);
     let mut sound = Vec::new();
-    if single || (0..count).all(agree) {
-        for n in 0..count {
-            let t = &model.unwrap()[n];
-            let (units, late) = gather(films, pieces, n, t.scale);
-            sound.push((OutTrack { scale: t.scale, entry: t.entry.clone(), name: t.name.clone(), late, ..Default::default() }, units));
-        }
-    } else if let Some(m) = make.as_deref_mut() {
-        let mut units: Vec<Unit> = Vec::new();
-        let mut begin = 0.0;
-        for p in pieces {
-            let s = &films[p.src];
-            let (from, to) = (s.seconds(p.frames.start), s.seconds(p.frames.end));
-            let want = (((begin + to - from) * 48_000.0 / 1024.0).round() as usize).saturating_sub(units.len());
-            // It begins where the sound so far has ended.
-            let off = units.len() as f64 * 1024.0 / 48_000.0 - begin;
-            let mut v = if s.sound.is_empty() { Vec::new() } else { m.sound(s, from + off, to)? };
-            v.resize(want, SILENCE.to_vec());
-            units.extend(v.into_iter().map(|d| Unit { bytes: Bytes::Here(d), len: 1024 }));
-            begin += to - from;
-        }
-        let entry = crate::storage::mp4::audio_entry(&PLAIN);
-        sound.push((OutTrack { scale: 48_000, entry, name: "Audio".into(), ..Default::default() }, units));
-    } else {
-        return Err(Error::CodecUnsupported("AAC"));
+    for t in 0..count.max(!strange.is_empty() as usize) {
+        let model = (0..films.len()).filter(|n| used(*n) && !strange.contains(n)).find_map(|n| films[n].sound.get(t));
+        let voices: Vec<Voice> = films.iter().enumerate().map(|(n, f)| match (made.get(&n), f.sound.get(t)) {
+            (Some(v), _) if t == 0 => Voice::Made(v.clone()),
+            (None, Some(x)) => Voice::Own(x),
+            _ => Voice::None,
+        }).collect();
+        let (rate, entry, name) = match model {
+            Some(m) => (m.scale, m.entry.clone(), m.name.clone()),
+            None => (48_000, crate::storage::mp4::audio_entry(&PLAIN), "Audio".into()),
+        };
+        let quiet = ordinary(&entry);
+        let (units, late) = gather(film, &voices, rate, quiet);
+        sound.push((OutTrack { scale: rate, entry, name, late, ..Default::default() }, units));
     }
 
     let mut file = File::create(to)?;
     let begin = head(&mut file, first.codec)?;
-    let weight = |(src, p, _): &(usize, Part, f64)| match p {
-        Part::Copy { samples, .. } => films[*src].video.samples[samples.clone()].iter().map(|s| s.size as u64).sum::<u64>(),
+    let weight = |b: &Bit| match &b.part {
+        Part::Copy { samples, .. } => films[b.src].video.samples[samples.clone()].iter().map(|s| s.size as u64).sum::<u64>(),
         // A frame that is made takes as long as about so many bytes that are copied.
         Part::Make(f) => f.len() as u64 * MADE,
     };
@@ -304,7 +429,8 @@ pub fn write(films: &[Arc<Source>], pieces: &[Piece], drawn: &[Range<f64>], to: 
                 let u = &units[*n];
                 let (at, size) = match &u.bytes {
                     Bytes::There(s, at, size) => (out.bring(*s, *at, *size)?, *size),
-                    Bytes::Here(d) => (out.put(d)?, d.len() as u32),
+                    Bytes::Quiet => (out.put(&SILENCE)?, SILENCE.len() as u32),
+                    Bytes::Made(v, n) => (out.put(&v[*n])?, v[*n].len() as u32),
                 };
                 t.samples.push(SampleEntry { offset: at, size, duration: u.len, is_sync: true });
                 *n += 1;
@@ -315,7 +441,7 @@ pub fn write(films: &[Arc<Source>], pieces: &[Piece], drawn: &[Range<f64>], to: 
     };
     // The parameter sets a player goes by at the moment.
     let mut sets = first.header.clone();
-    for (src, part, shift) in &parts {
+    for Bit { src, part, shift, place, long } in &parts {
         let s = &out.films[*src];
         let tick = |f: usize| ((s.seconds(f) + shift) * scale as f64).round() as i64;
         match part {
@@ -359,7 +485,8 @@ pub fn write(films: &[Arc<Source>], pieces: &[Piece], drawn: &[Range<f64>], to: 
             Part::Make(f) => {
                 let m = make.as_deref_mut().unwrap();
                 let mut n = f.start;
-                m.frames(s, f.clone(), s.seconds(f.start) + shift, &mut |p| {
+                let shot = Shot { s, frames: f.clone(), begin: s.seconds(f.start) + shift, place: *place, long: *long };
+                m.frames(&shot, &mut |p| {
                     let d = if first.codec == Codec::Av1 { p.data } else { with_lengths(&p.data, first.prefix) };
                     let at = out.put(&d)?;
                     frames.push(Frame { at, size: d.len() as u32, pts: tick(n), key: p.is_keyframe });
@@ -380,10 +507,10 @@ pub fn write(films: &[Arc<Source>], pieces: &[Piece], drawn: &[Range<f64>], to: 
     let end: f64 = pieces.iter().map(|p| films[p.src].seconds(p.frames.end) - films[p.src].seconds(p.frames.start)).sum();
     let mut video = times(&frames, (end * scale as f64).round() as i64);
     video.scale = scale;
-    video.side = (first.w, first.h);
+    video.side = film.side;
     video.name = "Video".into();
-    let copies = parts.iter().any(|p| matches!(p.1, Part::Copy { .. }));
-    video.entry = if copies { first.video.entry.clone() } else { recoded(first, &sets) };
+    let copies = parts.iter().any(|p| matches!(p.part, Part::Copy { .. }));
+    video.entry = if copies { first.video.entry.clone() } else { recoded(first, &sets, film.side) };
     let tracks: Vec<OutTrack> = std::iter::once(video).chain(sound.into_iter().map(|s| s.0)).collect();
     let size = out.at - begin;
     out.file.write_all(&build_index(&tracks))?;
@@ -406,9 +533,11 @@ fn broken(d: &mut [u8]) {
 }
 
 /// The description of the video with other parameter sets in it.
-fn recoded(s: &Source, header: &[u8]) -> Vec<u8> {
+fn recoded(s: &Source, header: &[u8], side: (u32, u32)) -> Vec<u8> {
     let e = &s.video.entry;
     let mut body = e[8..86].to_vec();
+    body[24..26].copy_from_slice(&(side.0 as u16).to_be_bytes());
+    body[26..28].copy_from_slice(&(side.1 as u16).to_be_bytes());
     body.extend(config_box(s.codec, header));
     let mut at = 86;
     while at + 8 <= e.len() {

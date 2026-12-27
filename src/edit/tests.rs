@@ -1,7 +1,7 @@
 //! With BOBINA_FILMS set to a folder with films, cuts them and writes the results into its folder "out".
 
 use super::source::Source;
-use super::write::{write, Piece, Progress};
+use super::write::{write, Film, Piece, Progress};
 use std::path::PathBuf;
 
 #[test]
@@ -17,10 +17,10 @@ fn real_films() {
         let keys: Vec<usize> = (0..s.frames()).filter(|n| s.video.samples[s.shown[*n] as usize].key).collect();
         let n = s.frames();
         let films = [std::sync::Arc::new(s)];
-        let all = [Piece { src: 0, frames: 0..n }];
-        let cut = [Piece { src: 0, frames: keys[2]..keys[4] }, Piece { src: 0, frames: keys[1]..keys[2] }];
+        let all = [Piece { src: 0, frames: 0..n, ..Default::default() }];
+        let cut = [Piece { src: 0, frames: keys[2]..keys[4], ..Default::default() }, Piece { src: 0, frames: keys[1]..keys[2], ..Default::default() }];
         for (kind, pieces) in [("all", &all[..]), ("cut", &cut[..])] {
-            let r = write(&films, pieces, &[], &to.join(format!("{name} {kind}.mp4")), None, &Progress::default());
+            let r = write(&Film { films: &films, pieces, drawn: &[], side: (films[0].w, films[0].h) }, &to.join(format!("{name} {kind}.mp4")), None, &Progress::default());
             println!("{name} {kind}: {pieces:?} {r:?}");
         }
     }

@@ -119,6 +119,9 @@ texts! {
     picture: "Картинка", "Зображення", "Picture", "Bild", "Imagen", "Imagem", "Image", "Immagine", "Obraz", "Bild", "Resim";
     media: "Медиа", "Медіа", "Media", "Medien", "Medios", "Mídia", "Médias", "Media", "Media", "Media", "Medya";
     import: "Импорт", "Імпорт", "Import", "Import", "Importar", "Importar", "Importer", "Importa", "Importuj", "Importera", "İçe aktar";
+    turn: "Поворот", "Поворот", "Rotation", "Drehung", "Rotación", "Rotação", "Rotation", "Rotazione", "Obrót", "Rotation", "Döndürme";
+    scale: "Масштаб", "Масштаб", "Scale", "Skalierung", "Escala", "Escala", "Échelle", "Scala", "Skala", "Skala", "Ölçek";
+    original: "Исходное", "Вихідне", "Original", "Original", "Original", "Original", "Original", "Originale", "Oryginał", "Original", "Orijinal";
     stickers: "Стикеры", "Стікери", "Stickers", "Sticker", "Stickers", "Stickers", "Stickers", "Sticker", "Naklejki", "Klistermärken", "Çıkartmalar";
     e_gpu: "Видеокарта не подходит", "Відеокарта не підходить", "Graphics card not supported", "Grafikkarte nicht unterstützt", "Tarjeta gráfica no compatible", "Placa de vídeo não suportada", "Carte graphique non prise en charge", "Scheda video non supportata", "Nieobsługiwana karta graficzna", "Grafikkortet stöds inte", "Ekran kartı desteklenmiyor";
     e_driver: "Обнови драйвер видеокарты", "Онови драйвер відеокарти", "Update the graphics driver", "Grafiktreiber aktualisieren", "Actualiza el driver gráfico", "Atualize o driver de vídeo", "Mets à jour le pilote graphique", "Aggiorna il driver video", "Zaktualizuj sterownik karty", "Uppdatera grafikdrivrutinen", "Ekran kartı sürücüsünü güncelle";

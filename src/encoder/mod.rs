@@ -28,10 +28,12 @@ pub struct EncoderConfig {
     pub kept: Option<Kept>,
 }
 
-/// For frames that will stand beside others that were coded before. They are made better than a recording, as they
-/// have been through this once.
+/// For frames that will stand beside others that were coded before.
 #[derive(Debug, Clone)]
 pub struct Kept {
+    /// Many frames in a row: as fast as it goes and as good as a recording. Otherwise better than one, as the
+    /// frames beside them have been through this only once.
+    pub long: bool,
     /// 10 bits a colour.
     pub deep: bool,
     /// Level and tier.
@@ -86,7 +88,7 @@ impl Encoder {
     /// Waits for all that is still with the encoder.
     pub fn drain(&mut self, out: &mut Vec<EncodedPacket>) -> Result<()> {
         match self {
-            Self::Nvenc(_) => Ok(()),
+            Self::Nvenc(e) => e.drain(out),
             Self::Mf(e) => e.drain(out),
         }
     }

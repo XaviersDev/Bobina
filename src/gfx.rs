@@ -256,6 +256,18 @@ impl<'a> Canvas<'a> {
         }
     }
 
+    /// Fills the area between some points.
+    pub fn fill_all(&mut self, pts: &[(f32, f32)], c: Rgba) {
+        let mut p = PathBuilder::new();
+        for (n, (x, y)) in pts.iter().enumerate() {
+            if n == 0 { p.move_to(*x, *y) } else { p.line_to(*x, *y) }
+        }
+        p.close();
+        if let Some(p) = p.finish() {
+            self.fill(&p, c);
+        }
+    }
+
     pub fn disc(&mut self, x: f32, y: f32, r: f32, c: Rgba) {
         if let Some(p) = PathBuilder::from_circle(x, y, r) {
             self.fill(&p, c);
@@ -496,7 +508,9 @@ pub enum Icon {
     Picture,
     Stats,
     Back,
-    Cut,
+    Pencil,
+    Full,
+    Turn,
     Split,
     Before,
     Behind,
@@ -594,11 +608,14 @@ pub fn icon(c: &mut Canvas, i: Icon, x: f32, y: f32, size: f32, col: Rgba) {
             l(c, &[(17.5, 16.0), (17.5, 8.5)]);
         }
         Icon::Back => l(c, &[(14.5, 6.0), (8.5, 12.0), (14.5, 18.0)]),
-        Icon::Cut => {
-            arc(c, 6.5, 6.5, 2.7, 0.0, 360.0);
-            arc(c, 6.5, 17.5, 2.7, 0.0, 360.0);
-            l(c, &[(8.8, 8.0), (20.0, 16.5)]);
-            l(c, &[(8.8, 16.0), (20.0, 7.5)]);
+        Icon::Pencil => {
+            l(c, &[(4.5, 19.5), (5.5, 15.0), (16.0, 4.5), (19.5, 8.0), (9.0, 18.5), (4.5, 19.5), (5.5, 15.0)]);
+            l(c, &[(13.5, 7.0), (17.0, 10.5)]);
+        }
+        Icon::Full => boxed(c, 5.0, 5.0, 14.0, 14.0, 2.0),
+        Icon::Turn => {
+            arc(c, 12.0, 12.0, 7.5, -20.0, 270.0);
+            l(c, &[(12.0, 1.0), (15.8, 4.5), (12.0, 8.0)]);
         }
         Icon::Split => {
             l(c, &[(12.0, 3.5), (12.0, 20.5)]);

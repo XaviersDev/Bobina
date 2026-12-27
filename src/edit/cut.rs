@@ -116,14 +116,16 @@ pub mod tests {
         shown.sort_by_key(|n| order[*n as usize]);
         let mut rank = vec![NEVER; order.len()];
         shown.iter().enumerate().for_each(|(r, n)| rank[*n as usize] = r as u32);
+        let video = Track { scale: 60, samples, last: 1, ..Default::default() };
         Source {
+            keys: crate::edit::source::keys(&video, &shown),
             path: Default::default(),
             codec: Codec::H264,
             w: 16,
             h: 16,
             header: Vec::new(),
             prefix: 4,
-            video: Track { scale: 60, samples, last: 1, ..Default::default() },
+            video,
             sound: Vec::new(),
             shown,
             rank,

@@ -131,6 +131,8 @@ pub struct Settings {
     pub stats_corner: usize,
     /// Look for new versions.
     pub updates: bool,
+    /// Width and height of the page for cutting, before it is scaled.
+    pub desk: (u32, u32),
 }
 
 impl Default for Settings {
@@ -171,6 +173,7 @@ impl Default for Settings {
             lines: [true; LINES.len()],
             stats_corner: 1,
             updates: true,
+            desk: (1180, 730),
         }
     }
 }

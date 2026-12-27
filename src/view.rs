@@ -291,7 +291,7 @@ impl Ui {
         self.hits.insert(0, (Area::new(0.0, 0.0, W, 56.0), Act::Drag));
         if self.page == Page::Files {
             let a = Area::new(220.0, 18.0, 32.0, 32.0);
-            icon(c, Icon::Cut, 236.0, 34.0, 17.0, if self.over(a) { TEXT } else { DIM });
+            icon(c, Icon::Pencil, 236.0, 34.0, 17.0, if self.over(a) { TEXT } else { DIM });
             self.hits.push((a, Act::EditOther));
         }
         for (i, x, act) in [(Icon::Folder, 268.0, Act::ShowFolder), (Icon::Minimize, 300.0, Act::Minimize), (Icon::Close, 332.0, Act::Close)] {
@@ -501,7 +501,7 @@ impl Ui {
                 self.hits.push((clipped(b, v), Act::AskDelete(n)));
                 if film {
                     let b = Area::new(W - 86.0, y + 14.0, 32.0, 32.0);
-                    icon(c, Icon::Cut, b.x + 16.0, b.y + 16.0, 17.0, if self.over(b) { TEXT } else { DIM });
+                    icon(c, Icon::Pencil, b.x + 16.0, b.y + 16.0, 17.0, if self.over(b) { TEXT } else { DIM });
                     self.hits.push((clipped(b, v), Act::Edit(n)));
                 }
             }

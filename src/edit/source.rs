@@ -49,6 +49,8 @@ pub struct Source {
     pub shown: Vec<u32>,
     /// The other way round: the place of a sample among the shown ones, or `NEVER`.
     pub rank: Vec<u32>,
+    /// The places of the whole pictures among the shown ones.
+    pub keys: Vec<u32>,
 }
 
 fn bad(s: &str) -> Error {
@@ -260,6 +262,11 @@ fn sets(rec: &[u8], codec: Codec) -> Option<(Vec<u8>, usize)> {
     Some((out, prefix as usize + 1))
 }
 
+/// The places of the whole pictures among the shown frames.
+pub fn keys(video: &Track, shown: &[u32]) -> Vec<u32> {
+    (0..shown.len() as u32).filter(|n| video.samples[shown[*n as usize] as usize].key).collect()
+}
+
 /// Whether a whole picture of H.264 is one of the strict kind. Its head is enough to tell.
 fn clean(f: &mut File, s: &Sample, prefix: usize) -> bool {
     let mut at = 0;
@@ -332,7 +339,8 @@ impl Source {
         for (r, n) in shown.iter().enumerate() {
             rank[*n as usize] = r as u32;
         }
-        Ok(Self { path: path.into(), codec, w, h, header, prefix, video, sound: sound.into_iter().map(|s| s.1).collect(), shown, rank })
+        let keys = keys(&video, &shown);
+        Ok(Self { keys, path: path.into(), codec, w, h, header, prefix, video, sound: sound.into_iter().map(|s| s.1).collect(), shown, rank })
     }
 
     pub fn frames(&self) -> usize {
@@ -361,6 +369,12 @@ impl Source {
     pub fn fps(&self) -> u32 {
         let long = self.seconds(self.frames()) - self.seconds(0);
         (self.frames() as f64 / long.max(0.001)).round().clamp(1.0, 480.0) as u32
+    }
+
+    /// Bits a second of the picture.
+    pub fn rate(&self) -> u64 {
+        let all: u64 = self.video.samples.iter().map(|s| s.size as u64).sum();
+        (all as f64 * 8.0 / (self.seconds(self.frames()) - self.seconds(0)).max(0.1)) as u64
     }
 
     /// Whether frames are shown in another order than they are decoded in.

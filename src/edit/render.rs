@@ -2,7 +2,8 @@
 
 use super::decode::{self, Decoder};
 use super::source::Source;
-use super::write::Make;
+use super::look::Mark;
+use super::write::{Place, Shot};
 use crate::audio::aac::MfAacEncoder;
 use crate::encoder::{open_gpu, EncodedPacket, Encoder, EncoderConfig, Gpu, Kept};
 use crate::error::{Error, Result};
@@ -155,11 +156,11 @@ impl Painter {
         Ok(v)
     }
 
-    /// The decoded picture, `w` x `h` points of it, onto the encoder's.
-    fn base(&mut self, src: &ID3D11Texture2D, sub: u32, (w, h): (u32, u32), dst: &ID3D11Texture2D) -> Result<()> {
+    /// The decoded picture, `w` x `h` points of it, onto the encoder's, where `place` says.
+    fn base(&mut self, src: &ID3D11Texture2D, sub: u32, (w, h): (u32, u32), place: Place, dst: &ID3D11Texture2D) -> Result<()> {
         let (a, b) = (desc(src), desc(dst));
         let part = D3D11_BOX { left: 0, top: 0, front: 0, right: w & !1, bottom: h & !1, back: 1 };
-        if a.Format == b.Format && (w & !1, h & !1) == (b.Width, b.Height) {
+        if a.Format == b.Format && (w & !1, h & !1) == (b.Width, b.Height) && place == Place::default() {
             // Point for point: nothing is lost before the encoder.
             unsafe { self.context.CopySubresourceRegion(dst, 0, 0, 0, 0, src, sub, Some(&part)) };
             return Ok(());
@@ -194,11 +195,7 @@ impl Painter {
         }
         let (copy, views) = self.copy.clone().unwrap();
         unsafe { self.context.CopySubresourceRegion(&copy, 0, 0, 0, 0, src, sub, Some(&part)) };
-        // The largest area of the same shape, in the middle.
-        let k = (b.Width as f32 / w as f32).min(b.Height as f32 / h as f32);
-        let even = |v: f32| (v / 2.0).round() * 2.0;
-        let (iw, ih) = (even(w as f32 * k), even(h as f32 * k));
-        let at = [even((b.Width as f32 - iw) / 2.0), even((b.Height as f32 - ih) / 2.0), iw, ih];
+        let at = place.rect((w, h), (b.Width as f32, b.Height as f32));
         let (deep, was) = (b.Format == DXGI_FORMAT_P010, a.Format == DXGI_FORMAT_P010);
         let full = match (was, deep) {
             (false, true) => STEP,
@@ -369,73 +366,166 @@ pub fn read(c: &ID3D11DeviceContext, t: &ID3D11Texture2D) -> Result<Pixmap> {
     Ok(p)
 }
 
+type Laid = (Range<f64>, [f32; 4], ID3D11ShaderResourceView);
+
 pub struct Maker {
     gpu: Gpu,
     painter: Painter,
-    encoder: Encoder,
+    /// For the few frames at a cut, and for all others. Each is made when it is first needed.
+    seam: Option<Encoder>,
+    long: Option<Encoder>,
     decoders: HashMap<PathBuf, (Decoder, File)>,
-    sheets: Vec<(Range<f64>, [f32; 4], ID3D11ShaderResourceView)>,
+    sheets: Vec<Laid>,
+    /// What was drawn for the marks, by their names.
+    drawn: HashMap<String, Laid>,
     fps: u32,
+    side: (u32, u32),
+    /// The highest bitrate for the long ones, in megabits.
+    most: u32,
+    like: (Codec, bool, Option<(u32, u32)>, Vec<u8>),
 }
 
 impl Maker {
-    /// Makes frames that stand beside those of `like`.
-    pub fn new(card: &str, like: &Source, sheets: &[Sheet]) -> Result<Self> {
+    /// Makes frames that stand beside those of `like`, `side` points large. `rate` is the most bits a second that any
+    /// of the films has.
+    pub fn new(card: &str, like: &Source, side: (u32, u32), rate: u64) -> Result<Self> {
         let screen = crate::capture::display::find_display("").map(|d| d.adapter_luid).unwrap_or_default();
         let gpu = open_gpu(card, screen)?;
-        let fps = like.fps();
         let deep = crate::storage::ten_bits(like.codec, &like.header);
-        let mut fault = None;
-        let mut open = |mbps: u32, level: Option<(u32, u32)>| {
-            let c = EncoderConfig {
-                codec: like.codec,
-                input_width: like.w,
-                input_height: like.h,
-                turn: 1,
-                width: like.w,
-                height: like.h,
-                fps,
-                mbps,
-                kept: Some(Kept { deep, level }),
-            };
-            Encoder::new(&gpu, c).map_err(|e| fault = Some(e)).ok()
-        };
-        // Best is an encoder that writes the very same parameter sets: then no player can tell where it was cut.
-        // The higher the bitrate, the less is lost, but a level may forbid it.
-        const RATES: [u32; 6] = [300, 200, 120, 80, 50, 20];
-        let own = level(like).and_then(|l| RATES.into_iter().find_map(|r| open(r, Some(l)))).filter(|e| e.header() == like.header);
-        let encoder = match own.or_else(|| RATES.into_iter().find_map(|r| open(r, None))) {
-            Some(e) => e,
-            None => return Err(fault.unwrap_or(Error::CodecUnsupported(like.codec.label()))),
-        };
-        tracing::info!("the same parameter sets: {}", like.header == encoder.header());
-        let painter = Painter::new(&gpu)?;
-        let sheets = sheets
-            .iter()
-            .map(|s| {
-                let d = D3D11_TEXTURE2D_DESC {
-                    Width: s.pix.width(),
-                    Height: s.pix.height(),
-                    MipLevels: 1,
-                    ArraySize: 1,
-                    Format: DXGI_FORMAT_R8G8B8A8_UNORM,
-                    SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
-                    Usage: D3D11_USAGE_IMMUTABLE,
-                    BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
-                    CPUAccessFlags: 0,
-                    MiscFlags: 0,
+        Ok(Self {
+            painter: Painter::new(&gpu)?,
+            gpu,
+            seam: None,
+            long: None,
+            decoders: HashMap::new(),
+            sheets: Vec::new(),
+            drawn: HashMap::new(),
+            fps: like.fps(),
+            side,
+            most: (rate * 2 / 1_000_000).clamp(20, 300) as u32,
+            like: (like.codec, deep, level(like).filter(|_| side == (like.w, like.h)), like.header.clone()),
+        })
+    }
+
+    fn encoder(&mut self, long: bool) -> Result<&mut Encoder> {
+        if (if long { &self.long } else { &self.seam }).is_none() {
+            let (codec, deep, level, header) = &self.like;
+            let mut fault = None;
+            let mut open = |mbps: u32, level: Option<(u32, u32)>| {
+                let c = EncoderConfig {
+                    codec: *codec,
+                    input_width: self.side.0,
+                    input_height: self.side.1,
+                    turn: 1,
+                    width: self.side.0,
+                    height: self.side.1,
+                    fps: self.fps,
+                    mbps,
+                    kept: Some(Kept { long, deep: *deep, level }),
                 };
-                let init = D3D11_SUBRESOURCE_DATA { pSysMem: s.pix.data().as_ptr() as _, SysMemPitch: s.pix.width() * 4, SysMemSlicePitch: 0 };
-                let (mut t, mut v) = (None, None);
-                unsafe {
-                    gpu.device.CreateTexture2D(&d, Some(&init), Some(&mut t))?;
-                    let t: ID3D11Texture2D = t.ok_or_else(none)?;
-                    gpu.device.CreateShaderResourceView(&t, None, Some(&mut v))?;
+                Encoder::new(&self.gpu, c).map_err(|e| fault = Some(e)).ok()
+            };
+            // Best is an encoder that writes the very same parameter sets: then no player can tell where it was cut.
+            // The higher the bitrate, the less is lost, but a level may forbid it.
+            let rates: Vec<u32> = [300, 200, 120, 80, 50, 20].into_iter().map(|r| if long { r.min(self.most) } else { r }).collect();
+            let own = level.and_then(|l| rates.iter().find_map(|r| open(*r, Some(l)))).filter(|e| e.header() == &header[..]);
+            let e = match own.or_else(|| rates.iter().find_map(|r| open(*r, None))) {
+                Some(e) => e,
+                None => return Err(fault.unwrap_or(Error::CodecUnsupported(codec.label()))),
+            };
+            tracing::info!("the same parameter sets: {}", e.header() == &header[..]);
+            *(if long { &mut self.long } else { &mut self.seam }) = Some(e);
+        }
+        Ok((if long { &mut self.long } else { &mut self.seam }).as_mut().unwrap())
+    }
+
+    /// Draws what lies over the film from now on.
+    pub fn lay(&mut self, marks: &[Mark], fonts: &mut crate::gfx::Fonts) -> Result<()> {
+        let mut drawn = HashMap::new();
+        self.sheets.clear();
+        for m in marks {
+            let name = m.name();
+            let mut l = match self.drawn.remove(&name) {
+                Some(l) => l,
+                None => match m.sheet(fonts, self.side) {
+                    Some(s) => self.upload(&s)?,
+                    None => continue,
+                },
+            };
+            l.0 = m.time.clone();
+            self.sheets.push(l.clone());
+            drawn.insert(name, l);
+        }
+        self.drawn = drawn;
+        Ok(())
+    }
+
+    fn upload(&self, s: &Sheet) -> Result<Laid> {
+        let d = D3D11_TEXTURE2D_DESC {
+            Width: s.pix.width(),
+            Height: s.pix.height(),
+            MipLevels: 1,
+            ArraySize: 1,
+            Format: DXGI_FORMAT_R8G8B8A8_UNORM,
+            SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            Usage: D3D11_USAGE_IMMUTABLE,
+            BindFlags: D3D11_BIND_SHADER_RESOURCE.0 as u32,
+            CPUAccessFlags: 0,
+            MiscFlags: 0,
+        };
+        let init = D3D11_SUBRESOURCE_DATA { pSysMem: s.pix.data().as_ptr() as _, SysMemPitch: s.pix.width() * 4, SysMemSlicePitch: 0 };
+        let (mut t, mut v) = (None, None);
+        unsafe {
+            self.gpu.device.CreateTexture2D(&d, Some(&init), Some(&mut t))?;
+            let t: ID3D11Texture2D = t.ok_or_else(none)?;
+            self.gpu.device.CreateShaderResourceView(&t, None, Some(&mut v))?;
+        }
+        Ok((s.time.clone(), [s.x as f32, s.y as f32, s.pix.width() as f32, s.pix.height() as f32], v.ok_or_else(none)?))
+    }
+
+    /// Parameter sets of the frames for a cut or of all others.
+    pub fn header(&mut self, long: bool) -> Result<Vec<u8>> {
+        Ok(self.encoder(long)?.header().to_vec())
+    }
+
+    /// Throws away what the encoders still hold after they were stopped.
+    pub fn rest(&mut self) -> Result<()> {
+        let mut gone = Vec::new();
+        [&mut self.seam, &mut self.long].into_iter().flatten().try_for_each(|e| e.drain(&mut gone))
+    }
+
+    /// Hands over the coded frames in order. Each of `starts` becomes a whole picture.
+    pub fn frames(&mut self, shot: &Shot, starts: &[usize], each: &mut dyn FnMut(EncodedPacket) -> Result<()>) -> Result<()> {
+        let s = shot.s;
+        if !self.decoders.contains_key(&s.path) {
+            self.decoders.insert(s.path.clone(), (Decoder::new(&self.gpu, s)?, File::open(&s.path)?));
+        }
+        self.encoder(shot.long)?;
+        let (decoder, file) = self.decoders.get_mut(&s.path).unwrap();
+        let encoder = (if shot.long { &mut self.long } else { &mut self.seam }).as_mut().unwrap();
+        let (painter, sheets) = (&mut self.painter, &self.sheets);
+        let t0 = s.seconds(shot.frames.start) - shot.begin;
+        let mut ready = Vec::new();
+        let every = self.fps.max(15) as usize;
+        let mut last = shot.frames.start;
+        decoder.frames(s, file, shot.frames.clone(), &mut |n, picture, sub| {
+            let now = s.seconds(n) - t0;
+            encoder.fill(&mut |dst| {
+                painter.base(picture, sub, (s.w, s.h), shot.place, dst)?;
+                for (_, at, view) in sheets.iter().filter(|x| now >= x.0.start - 1e-6 && now < x.0.end - 1e-6) {
+                    painter.sheet(view, *at, dst)?;
                 }
-                Ok((s.time.clone(), [s.x as f32, s.y as f32, s.pix.width() as f32, s.pix.height() as f32], v.ok_or_else(none)?))
-            })
-            .collect::<Result<_>>()?;
-        Ok(Self { gpu, painter, encoder, decoders: HashMap::new(), sheets, fps })
+                Ok(())
+            }, &mut ready)?;
+            let key = n == shot.frames.start || starts.contains(&n) || n - last >= every;
+            if key {
+                last = n;
+            }
+            encoder.encode((now * 1e7).max(0.0) as u64, key, &mut ready)?;
+            ready.drain(..).try_for_each(&mut *each)
+        })?;
+        encoder.drain(&mut ready)?;
+        ready.into_iter().try_for_each(each)
     }
 }
 
@@ -452,53 +542,23 @@ fn level(s: &Source) -> Option<(u32, u32)> {
     }
 }
 
-impl Make for Maker {
-    fn frames(&mut self, s: &Source, frames: Range<usize>, begin: f64, each: &mut dyn FnMut(EncodedPacket) -> Result<()>) -> Result<()> {
-        if !self.decoders.contains_key(&s.path) {
-            self.decoders.insert(s.path.clone(), (Decoder::new(&self.gpu, s)?, File::open(&s.path)?));
-        }
-        let (decoder, file) = self.decoders.get_mut(&s.path).unwrap();
-        let (painter, encoder, sheets) = (&mut self.painter, &mut self.encoder, &self.sheets);
-        let t0 = s.seconds(frames.start) - begin;
-        let mut ready = Vec::new();
-        let mut first = true;
-        let every = self.fps.max(15) as usize;
-        let start = frames.start;
-        decoder.frames(s, file, frames, &mut |n, picture, sub| {
-            let now = s.seconds(n) - t0;
-            encoder.fill(&mut |dst| {
-                painter.base(picture, sub, (s.w, s.h), dst)?;
-                for (_, at, view) in sheets.iter().filter(|x| now >= x.0.start - 1e-6 && now < x.0.end - 1e-6) {
-                    painter.sheet(view, *at, dst)?;
-                }
-                Ok(())
-            }, &mut ready)?;
-            let key = std::mem::take(&mut first) || (n - start) % every == 0;
-            encoder.encode((now * 1e7).max(0.0) as u64, key, &mut ready)?;
-            ready.drain(..).try_for_each(&mut *each)
-        })?;
-        encoder.drain(&mut ready)?;
-        ready.into_iter().try_for_each(each)
-    }
-
-    fn header(&self) -> Vec<u8> {
-        self.encoder.header().to_vec()
-    }
-
-    fn sound(&mut self, s: &Source, from: f64, to: f64) -> Result<Vec<Vec<u8>>> {
-        sound(s, from, to)
-    }
-}
-
-/// Sound between two moments as AAC, and a little more, as the coder keeps the last for itself.
-pub fn sound(s: &Source, from: f64, to: f64) -> Result<Vec<Vec<u8>>> {
-    let v = decode::sound(&s.path, from, to + 0.15)?;
-    let pcm: Vec<u8> = v.iter().flatten().flat_map(|x| ((x.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes()).collect();
+/// The sound of a film as AAC, from its beginning on. `go` is asked in between and may end it.
+pub fn sound(s: &Source, go: &mut dyn FnMut() -> Result<()>) -> Result<Vec<Vec<u8>>> {
+    decode::start()?;
     let e = MfAacEncoder::new(192)?;
-    let mut out = Vec::new();
-    for b in pcm.chunks_exact(4096) {
-        out.extend(e.encode_pcm_i16(b, 0)?.into_iter().map(|p| p.0));
-    }
+    let (mut out, mut pcm) = (Vec::new(), Vec::new());
+    let mut feed = |v: &[[f32; 2]]| -> Result<()> {
+        pcm.extend(v.iter().flatten().flat_map(|x| ((x.clamp(-1.0, 1.0) * 32767.0) as i16).to_le_bytes()));
+        let whole = pcm.len() / 4096 * 4096;
+        for b in pcm[..whole].chunks_exact(4096) {
+            out.extend(e.encode_pcm_i16(b, 0)?.into_iter().map(|p| p.0));
+        }
+        pcm.drain(..whole);
+        go()
+    };
+    decode::sound(&s.path, &mut feed)?;
+    // What the coder keeps for itself has to be pushed out.
+    feed(&[[0.0; 2]; 4096])?;
     // It answers one frame late: the first holds nothing but silence.
     Ok(out.into_iter().skip(1).collect())
 }

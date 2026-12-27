@@ -7,6 +7,7 @@ use crate::encoder::{EncodedPacket, EncoderConfig};
 use crate::error::{Error, Result};
 use crate::settings::Codec;
 use libloading::Library;
+use std::collections::VecDeque;
 use windows::core::Interface;
 use windows::Win32::Graphics::Direct3D11::{
     ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D, D3D11_BIND_RENDER_TARGET,
@@ -29,6 +30,16 @@ pub struct NvencEncoder {
     pub config: EncoderConfig,
     frame_idx: u32,
     sequence_params: Vec<u8>,
+    /// Only for frames that are not live: more pictures, so that the card never waits for the next one.
+    spare: Vec<Slot>,
+    busy: VecDeque<(Slot, NvEncInputPtr)>,
+}
+
+/// A picture for the encoder and the place for what comes out.
+struct Slot {
+    input: ID3D11Texture2D,
+    registered: NvEncRegisteredPtr,
+    bits: NvEncOutputPtr,
 }
 
 impl NvencEncoder {
@@ -50,7 +61,8 @@ impl NvencEncoder {
     fn open(device: &ID3D11Device, context: &ID3D11DeviceContext, config: EncoderConfig, deep: bool) -> Result<Self> {
         let (_lib, fn_list, profile) = load_nvenc_api()?;
         let codec_guid = codec_to_guid(config.codec);
-        let preset_guid = NV_ENC_PRESET_P4_GUID;
+        let long = config.kept.as_ref().is_some_and(|k| k.long);
+        let preset_guid = if long { NV_ENC_PRESET_P1_GUID } else { NV_ENC_PRESET_P4_GUID };
 
         let out_w = config.width & !1;
         let out_h = config.height & !1;
@@ -128,7 +140,7 @@ impl NvencEncoder {
             let bps = config.mbps.saturating_mul(1_000_000);
             encode_cfg.rcParams.maxBitRate = bps;
             encode_cfg.rcParams.vbvBufferSize = bps;
-            encode_cfg.rcParams.targetQuality = quality(config.codec, deep) - if config.kept.is_some() { 6 } else { 0 };
+            encode_cfg.rcParams.targetQuality = quality(config.codec, deep) - if config.kept.is_some() && !long { 6 } else { 0 };
             if config.codec != Codec::Av1 {
                 // Colours are saved on first, and in the dark that shows as patches.
                 (encode_cfg.rcParams.cbQPIndexOffset, encode_cfg.rcParams.crQPIndexOffset) = (-6, -6);
@@ -315,7 +327,7 @@ impl NvencEncoder {
                 }
             }
 
-            Ok(Self {
+            let mut this = Self {
                 _lib,
                 fn_list,
                 profile,
@@ -332,8 +344,81 @@ impl NvencEncoder {
                 },
                 frame_idx: 0,
                 sequence_params,
-            })
+                spare: Vec::new(),
+                busy: VecDeque::new(),
+            };
+            if this.config.kept.is_some() {
+                for _ in 0..7 {
+                    let s = this.slot(device)?;
+                    this.spare.push(s);
+                }
+            }
+            Ok(this)
         }
+    }
+
+    /// One more picture like the first.
+    unsafe fn slot(&self, device: &ID3D11Device) -> Result<Slot> {
+        let bad = |what: &str, code| Error::Nvenc { code, message: format!("{what} failed ({})", status_name(code)) };
+        let none = || Error::Driver("no texture for the encoder".into());
+        let mut d = D3D11_TEXTURE2D_DESC::default();
+        self.input.GetDesc(&mut d);
+        let mut t = None;
+        device.CreateTexture2D(&d, None, Some(&mut t))?;
+        let input = t.ok_or_else(none)?;
+        let mut bs = NV_ENC_CREATE_BITSTREAM_BUFFER { version: self.profile.create_bs_ver, ..Default::default() };
+        let r = self.fn_list.nvEncCreateBitstreamBuffer.ok_or_else(none)?(self.encoder, &mut bs);
+        if r != NV_ENC_SUCCESS {
+            return Err(bad("nvEncCreateBitstreamBuffer", r));
+        }
+        let mut reg = NV_ENC_REGISTER_RESOURCE {
+            version: self.profile.register_resource_ver,
+            resourceType: NV_ENC_INPUT_RESOURCE_TYPE_DIRECTX,
+            width: d.Width,
+            height: d.Height,
+            pitch: 0,
+            subResourceIndex: 0,
+            resourceToRegister: input.as_raw(),
+            bufferFormat: if d.Format == DXGI_FORMAT_P010 { NV_ENC_BUFFER_FORMAT_YUV420_10BIT } else { NV_ENC_BUFFER_FORMAT_NV12 },
+            bufferUsage: NV_ENC_BUFFER_USAGE_INPUT_IMAGE,
+            ..Default::default()
+        };
+        let r = self.fn_list.nvEncRegisterResource.ok_or_else(none)?(self.encoder, &mut reg);
+        if r != NV_ENC_SUCCESS {
+            if let Some(f) = self.fn_list.nvEncDestroyBitstreamBuffer {
+                let _ = f(self.encoder, bs.bitstreamBuffer);
+            }
+            return Err(bad("nvEncRegisterResource", r));
+        }
+        Ok(Slot { input, registered: reg.registeredResource, bits: bs.bitstreamBuffer })
+    }
+
+    /// Waits for the frame that was handed in first and takes it.
+    unsafe fn first(&mut self) -> Result<Option<EncodedPacket>> {
+        let Some((s, mapped)) = self.busy.pop_front() else { return Ok(None) };
+        let none = || Error::Driver("nvenc".into());
+        let mut lock = NV_ENC_LOCK_BITSTREAM { version: self.profile.lock_bitstream_ver, outputBitstream: s.bits, ..Default::default() };
+        let r = self.fn_list.nvEncLockBitstream.ok_or_else(none)?(self.encoder, &mut lock);
+        let mut out = None;
+        if r == NV_ENC_SUCCESS {
+            let data = std::slice::from_raw_parts(lock.bitstreamBufferPtr as *const u8, lock.bitstreamSizeInBytes as usize).to_vec();
+            out = Some(EncodedPacket { data, pts_100ns: lock.outputTimeStamp, is_keyframe: lock.pictureType == NV_ENC_PIC_TYPE_IDR });
+            let _ = self.fn_list.nvEncUnlockBitstream.ok_or_else(none)?(self.encoder, s.bits);
+        }
+        let _ = self.fn_list.nvEncUnmapInputResource.ok_or_else(none)?(self.encoder, mapped);
+        self.spare.push(s);
+        if r != NV_ENC_SUCCESS {
+            return Err(Error::Nvenc { code: r, message: format!("nvEncLockBitstream failed ({})", status_name(r)) });
+        }
+        Ok(out)
+    }
+
+    /// Everything that is still with the card.
+    pub fn drain(&mut self, out: &mut Vec<EncodedPacket>) -> Result<()> {
+        while !self.busy.is_empty() {
+            out.extend(unsafe { self.first()? });
+        }
+        Ok(())
     }
 
     /// Frames of another size are fitted into the same video, with black bars where the shape differs.
@@ -424,6 +509,18 @@ impl NvencEncoder {
             self.frame_idx = self.frame_idx.wrapping_add(1);
 
             let enc_status = encode_fn(self.encoder, &mut pic);
+            if enc_status == NV_ENC_SUCCESS && self.config.kept.is_some() {
+                // The card goes on by itself; the next frame gets another picture.
+                let out = if self.spare.is_empty() { self.first()? } else { None };
+                let next = self.spare.remove(0);
+                let s = Slot {
+                    input: std::mem::replace(&mut self.input, next.input),
+                    registered: std::mem::replace(&mut self.registered, next.registered),
+                    bits: std::mem::replace(&mut self.bitstream_buf, next.bits),
+                };
+                self.busy.push_back((s, map.mappedResource));
+                return Ok(out);
+            }
             let _ = unmap_fn(self.encoder, map.mappedResource);
 
             if enc_status == NV_ENC_ERR_NEED_MORE_INPUT {
@@ -482,6 +579,17 @@ impl NvencEncoder {
 impl Drop for NvencEncoder {
     fn drop(&mut self) {
         unsafe {
+            while !self.busy.is_empty() {
+                let _ = self.first();
+            }
+            for s in self.spare.drain(..) {
+                if let Some(f) = self.fn_list.nvEncUnregisterResource {
+                    let _ = f(self.encoder, s.registered);
+                }
+                if let Some(f) = self.fn_list.nvEncDestroyBitstreamBuffer {
+                    let _ = f(self.encoder, s.bits);
+                }
+            }
             if let Some(unreg) = self.fn_list.nvEncUnregisterResource {
                 if !self.registered.is_null() {
                     let _ = unreg(self.encoder, self.registered);

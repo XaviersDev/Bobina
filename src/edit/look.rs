@@ -33,12 +33,25 @@ pub const EMOJI: [&str; 49] = [
     "💰", "🚗",
 ];
 
-#[derive(Clone, PartialEq, Debug)]
+#[derive(Clone, Debug)]
 pub enum What {
     Text(String),
     Shape(Shape),
     Emoji(&'static str),
     Picture(Arc<Pixmap>),
+}
+
+impl PartialEq for What {
+    fn eq(&self, o: &Self) -> bool {
+        match (self, o) {
+            (Self::Text(a), Self::Text(b)) => a == b,
+            (Self::Shape(a), Self::Shape(b)) => a == b,
+            (Self::Emoji(a), Self::Emoji(b)) => a == b,
+            // Millions of points are not compared one by one.
+            (Self::Picture(a), Self::Picture(b)) => Arc::ptr_eq(a, b),
+            _ => false,
+        }
+    }
 }
 
 /// How a text stands out from the film.
@@ -73,6 +86,16 @@ pub struct Mark {
     pub size: f32,
     pub ink: usize,
     pub style: Style,
+    /// How much wider than it would be by itself.
+    pub wide: f32,
+    /// Clockwise, in degrees.
+    pub turn: f32,
+}
+
+impl Default for Mark {
+    fn default() -> Self {
+        Self { what: What::Text(String::new()), time: 0.0..1.0, x: 0.5, y: 0.5, size: 1.0, ink: 0, style: Style::Plain, wide: 1.0, turn: 0.0 }
+    }
 }
 
 fn paint(c: Rgba) -> Paint<'static> {
@@ -87,8 +110,51 @@ fn round(width: f32) -> Stroke {
 }
 
 impl Mark {
-    /// Draws it for a film that is `tall` points high.
+    /// All that decides what is seen of it, but not when.
+    pub fn name(&self) -> String {
+        let what = match &self.what {
+            What::Picture(p) => format!("{:p}", Arc::as_ptr(p)),
+            w => format!("{w:?}"),
+        };
+        format!("{what} {} {} {} {} {:?} {} {}", self.x, self.y, self.size, self.ink, self.style, self.wide, self.turn)
+    }
+
+    /// Draws it for a film that is `tall` points high, turned and all.
     pub fn draw(&self, fonts: &mut Fonts, tall: f32) -> Option<Pixmap> {
+        self.both(fonts, tall).map(|b| b.0)
+    }
+
+    /// The same with the width and the height it had before it was turned.
+    pub fn both(&self, fonts: &mut Fonts, tall: f32) -> Option<(Pixmap, (f32, f32))> {
+        let p = self.straight(fonts, tall)?;
+        let (w, h) = (p.width() as f32, p.height() as f32);
+        if self.turn == 0.0 {
+            return Some((p, (w, h)));
+        }
+        let (s, c) = self.turn.to_radians().sin_cos();
+        let (nw, nh) = ((w * c.abs() + h * s.abs()).ceil() + 2.0, (w * s.abs() + h * c.abs()).ceil() + 2.0);
+        let mut out = Pixmap::new(nw as u32, nh as u32)?;
+        let t = Transform::from_translate(-w / 2.0, -h / 2.0).post_rotate(self.turn).post_translate(nw / 2.0, nh / 2.0);
+        let q = PixmapPaint { quality: tiny_skia::FilterQuality::Bicubic, ..Default::default() };
+        out.draw_pixmap(0, 0, p.as_ref(), &q, t, None);
+        Some((out, (w, h)))
+    }
+
+    /// The same before it is turned.
+    pub fn straight(&self, fonts: &mut Fonts, tall: f32) -> Option<Pixmap> {
+        let p = self.plain(fonts, tall)?;
+        if (self.wide - 1.0).abs() < 1e-4 {
+            return Some(p);
+        }
+        // A picture is made from the original, so that it does not get blurred twice.
+        let from = match &self.what {
+            What::Picture(o) if o.height() > p.height() => o,
+            _ => &p,
+        };
+        stretched(from, p.width() as f32 * self.wide, p.height() as f32)
+    }
+
+    fn plain(&self, fonts: &mut Fonts, tall: f32) -> Option<Pixmap> {
         let px = (self.size * tall).max(2.0);
         let ink = INKS[self.ink.min(INKS.len() - 1)];
         match &self.what {
@@ -138,14 +204,19 @@ impl Mark {
         before + best.1
     }
 
-    /// The same with its place in the film, both even.
+    /// The same with its place in the film, both even. What lies outside is left away.
     pub fn sheet(&self, fonts: &mut Fonts, (w, h): (u32, u32)) -> Option<super::render::Sheet> {
         let p = self.draw(fonts, h as f32)?;
-        let (x, y) = (self.x * w as f32 - p.width() as f32 / 2.0, self.y * h as f32 - p.height() as f32 / 2.0);
         let even = |v: f32| (v / 2.0).round() as i32 * 2;
-        let mut out = Pixmap::new(p.width().next_multiple_of(2), p.height().next_multiple_of(2))?;
-        out.draw_pixmap(0, 0, p.as_ref(), &PixmapPaint::default(), Transform::identity(), None);
-        Some(super::render::Sheet { time: self.time.clone(), x: even(x), y: even(y), pix: out })
+        let (x, y) = (even(self.x * w as f32 - p.width() as f32 / 2.0), even(self.y * h as f32 - p.height() as f32 / 2.0));
+        let (x0, y0) = (x.max(0), y.max(0));
+        let (x1, y1) = ((x + p.width() as i32).min(w as i32), (y + p.height() as i32).min(h as i32));
+        if x1 <= x0 || y1 <= y0 {
+            return None;
+        }
+        let mut out = Pixmap::new(((x1 - x0) as u32).next_multiple_of(2), ((y1 - y0) as u32).next_multiple_of(2))?;
+        out.draw_pixmap(x - x0, y - y0, p.as_ref(), &PixmapPaint::default(), Transform::identity(), None);
+        Some(super::render::Sheet { time: self.time.clone(), x: x0, y: y0, pix: out })
     }
 }
 
@@ -241,8 +312,11 @@ fn shape(s: Shape, px: f32, ink: Rgba) -> Option<Pixmap> {
 
 /// A picture in another height.
 pub fn scaled(from: &Pixmap, px: f32) -> Option<Pixmap> {
-    let k = px / from.height() as f32;
-    let (w, h) = ((from.width() as f32 * k).round().clamp(1.0, 16_000.0), px.round().max(1.0));
+    stretched(from, from.width() as f32 * px / from.height() as f32, px)
+}
+
+fn stretched(from: &Pixmap, w: f32, h: f32) -> Option<Pixmap> {
+    let (w, h) = (w.round().clamp(1.0, 16_000.0), h.round().clamp(1.0, 16_000.0));
     // Halved until the rest can be done without holes.
     let mut half = None;
     let mut now = from;
@@ -250,11 +324,29 @@ pub fn scaled(from: &Pixmap, px: f32) -> Option<Pixmap> {
         half = Some(halve(now)?);
         now = half.as_ref().unwrap();
     }
+    if (now.width() as f32, now.height() as f32) == (w, h) {
+        return Some(now.clone());
+    }
     let mut p = Pixmap::new(w as u32, h as u32)?;
     let q = PixmapPaint { quality: tiny_skia::FilterQuality::Bicubic, ..Default::default() };
     p.draw_pixmap(0, 0, now.as_ref(), &q, Transform::from_scale(w / now.width() as f32, h / now.height() as f32), None);
     drop(half);
     Some(p)
+}
+
+/// Without the empty edges.
+fn trimmed(p: Pixmap) -> Option<Pixmap> {
+    let (w, h) = (p.width() as usize, p.height() as usize);
+    let seen = |x: usize, y: usize| p.data()[(y * w + x) * 4 + 3] > 8;
+    let top = (0..h).find(|y| (0..w).any(|x| seen(x, *y)))?;
+    let bottom = (0..h).rev().find(|y| (0..w).any(|x| seen(x, *y)))?;
+    let left = (0..w).find(|x| (top..=bottom).any(|y| seen(*x, y)))?;
+    let right = (0..w).rev().find(|x| (top..=bottom).any(|y| seen(*x, y)))?;
+    let mut v = Vec::with_capacity((right - left + 1) * (bottom - top + 1) * 4);
+    for y in top..=bottom {
+        v.extend_from_slice(&p.data()[(y * w + left) * 4..(y * w + right + 1) * 4]);
+    }
+    Pixmap::from_vec(v, IntSize::from_wh((right - left + 1) as u32, (bottom - top + 1) as u32)?)
 }
 
 fn halve(p: &Pixmap) -> Option<Pixmap> {
@@ -297,7 +389,14 @@ impl Tools {
 
 /// Windows draws these, as only its own font has them in colour.
 pub fn emoji(s: &str, px: u32) -> Option<Pixmap> {
-    draw_emoji(s, px.clamp(4, 4000)).map_err(|e| tracing::warn!("sticker: {e}")).ok()
+    let px = px.clamp(4, 4000);
+    // The letters leave some room around them; without it they are as tall as they were asked for.
+    let draw = |px: u32| draw_emoji(s, px).map_err(|e| tracing::warn!("sticker: {e}")).ok().and_then(trimmed);
+    let first = draw(px + px / 6)?;
+    match px as f32 / first.height() as f32 {
+        k if (k - 1.0).abs() < 0.03 => Some(first),
+        k => draw(((px + px / 6) as f32 * k).round() as u32),
+    }
 }
 
 fn draw_emoji(s: &str, px: u32) -> Result<Pixmap> {
@@ -357,7 +456,7 @@ mod tests {
     use super::*;
 
     fn mark(what: What, style: Style) -> Mark {
-        Mark { what, time: 0.0..1.0, x: 0.5, y: 0.5, size: 0.1, ink: 0, style }
+        Mark { what, size: 0.1, style, ..Default::default() }
     }
 
     #[test]
@@ -386,6 +485,11 @@ mod tests {
             // In the middle, up to the rounding.
             assert!((s.x + s.pix.width() as i32 / 2 - 960).abs() <= 2 && (s.y + s.pix.height() as i32 / 2 - 540).abs() <= 2);
         }
+        // Turned by a quarter it stands, and stretched it is wider.
+        let m = Mark { turn: 90.0, wide: 2.0, ..mark(What::Shape(Shape::Cross), Style::Plain) };
+        let (a, b) = (m.straight(&mut f, 1000.0).unwrap(), m.draw(&mut f, 1000.0).unwrap());
+        assert_eq!((a.width(), a.height()), (200, 100));
+        assert!(b.width().abs_diff(100) <= 3 && b.height().abs_diff(200) <= 3, "{}x{}", b.width(), b.height());
         let empty = mark(What::Text(String::new()), Style::Outline);
         assert!(empty.draw(&mut f, 1080.0).is_some());
     }
