@@ -2,7 +2,7 @@
 
 Запись экрана и мгновенный повтор для Windows. Написана на Rust, работает на NVIDIA, AMD и Intel (бета). Около 80 МБ видеопамяти при 1080p 60.
 
-[Скачать](https://github.com/XaviersDev/Bobina/releases/latest/download/bobina-setup.exe), [сайт](https://xaviersdev.github.io/Bobina/ru/), [English](README.md)
+[Скачать](https://github.com/XaviersDev/Bobina/releases/latest/download/bobina-setup.exe), [сайт](https://xaviersdev.github.io/Bobina/ru/), [сообщество во Fluxer](https://fluxer.gg/tsNKkV1B), [English](README.md)
 
 ![Оверлей](docs/img/ru.webp)
 
