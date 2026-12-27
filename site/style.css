@@ -25,10 +25,13 @@ h1 { font-weight: 500; font-size: clamp(34px, 6.7vw, 80px); line-height: 1.04; l
 .top p { color: #a0a1a6; font-size: 20px; margin: 22px 0 34px; max-width: 36em; text-wrap: pretty; }
 .load { display: inline-block; background: #ff1622; color: #fff; font-weight: 500; font-size: 19px; line-height: 1; padding: 19px 34px; border-radius: 99px; text-decoration: none; }
 .load:hover { background: #ff3a44; }
-/* Three hundred cells, one of them red. */
-.scale { --n: 30; --c: calc(min(1084px, 100vw - 44px) / var(--n)); }
-.scale div { height: calc(var(--c) * 300 / var(--n)); background: #202023; background-image: linear-gradient(90deg, #0e0e10 4px, transparent 0), linear-gradient(#0e0e10 4px, transparent 0); background-size: var(--c) var(--c); width: calc(var(--c) * var(--n)); margin: 0 0 0 -4px; }
-.scale i { display: block; width: calc(var(--c) - 4px); height: calc(var(--c) - 4px); background: #ff1622; transform: translate(4px, 4px); }
+/* 8 GB, a cell for each MB: 8192 of them, 37 are red. */
+.scale { --n: 128; --g: 2px; --c: min(12px, (100vw - 36px) / var(--n)); width: calc(var(--c) * var(--n)); margin-left: calc(50% - var(--c) * var(--n) / 2); }
+@supports (width: round(down, 9px, 1px)) { .scale { --c: round(down, min(12px, (100vw - 36px) / var(--n)), var(--s, 1px)); } }
+.scale div, .scale i, .scale i::after { background: #202023 linear-gradient(90deg, #0e0e10 var(--g), transparent 0) 0 0 / var(--c) var(--c); background-image: linear-gradient(90deg, #0e0e10 var(--g), transparent 0), linear-gradient(#0e0e10 var(--g), transparent 0); }
+.scale div { height: calc(var(--c) * 8192 / var(--n)); }
+.scale i { display: block; position: relative; width: calc(var(--c) * 6); height: calc(var(--c) * 6); background-color: #ff1622; }
+.scale i::after { content: ""; position: absolute; top: 0; left: 100%; width: var(--c); height: var(--c); background-color: #ff1622; }
 .scale p { color: #a0a1a6; margin-top: 18px; text-align: right; }
 .versus { margin: 112px 0; }
 table { width: 100%; border-collapse: collapse; table-layout: fixed; }
@@ -68,7 +71,7 @@ footer { display: flex; align-items: center; flex-wrap: wrap; gap: 20px 32px; pa
   body { padding: 0 18px; font-size: 16px; }
   .top { padding: 36px 0 44px; }
   h1 { font-size: clamp(32px, 10.6vw, 44px); hyphens: auto; }
-  .scale { --n: 15; --c: calc((100vw - 32px) / var(--n)); }
+  .scale { --n: 64; --g: 1px; --s: .5px; }
   .versus { margin: 72px 0; }
   .scene { margin-top: 72px; }
   tr { display: grid; grid-template-columns: .85fr 1fr .9fr 1.05fr; column-gap: 8px; padding: 12px 0; border-top: 1px solid #232326; font-size: 14px; }

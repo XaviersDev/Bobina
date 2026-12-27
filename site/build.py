@@ -155,7 +155,7 @@ TEXTS = {
 # What the comparison says. NVIDIA App: only GeForce in its requirements. OBS: 21600 s is the limit in its settings.
 # Xbox Game Bar: recording of the desktop is not offered, the longest clip is 10 minutes.
 # The share: 37 MB for 1080p 60 in H.264 as the task manager counts, on a screen of 120 Hz or more; 54 MB on a slower one
-# or with a game in exclusive full screen. That is 0.45 % and 0.66 % of 8 GB, and 37 MB are a 300th of 11 GB.
+# or with a game in exclusive full screen. That is 0.45 % and 0.66 % of 8 GB. The picture has a cell for each MB.
 MORE = {
     "ru": dict(head="Запись экрана, которая берёт менее 1 % видеопамяти", lead="Мгновенный повтор, оверлей и FPS в игре. Проверено в GTA VI на карте с 8 ГБ. Написана на Rust, бесплатно.",
                rest="остальное игре", yes="да", no="нет", hours="6 ч", rows=["Работает на AMD", "Длина повтора, до", "Оверлей в игре", "Запись рабочего стола", "Открытый код"],
