@@ -1,7 +1,7 @@
-use windows::Win32::Foundation::{CloseHandle, HANDLE};
+use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
 use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 use windows::Win32::System::Threading::{
-    CreateWaitableTimerExW, SetWaitableTimer, WaitForSingleObject, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+    CreateWaitableTimerExW, SetWaitableTimer, WaitForMultipleObjects, WaitForSingleObject, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
     TIMER_ALL_ACCESS,
 };
 
@@ -46,6 +46,20 @@ impl Sleeper {
         Self(unsafe {
             CreateWaitableTimerExW(None, None, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS.0).ok()
         })
+    }
+
+    /// True if `other` was signalled before the time was up.
+    pub fn wait_or(&self, ticks: u64, other: HANDLE) -> bool {
+        if let (Some(h), true) = (self.0, ticks > 0) {
+            let due = -(ticks.min(10_000_000) as i64);
+            unsafe {
+                if SetWaitableTimer(h, &due, 0, None, None, false).is_ok() {
+                    return WaitForMultipleObjects(&[other, h], false, 1000) == WAIT_OBJECT_0;
+                }
+            }
+        }
+        self.wait(ticks);
+        false
     }
 
     pub fn wait(&self, ticks: u64) {

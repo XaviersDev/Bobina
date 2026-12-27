@@ -1,28 +1,53 @@
+use super::NVIDIA;
+use crate::capture::{pointer::baked, texture, Image};
 use crate::error::{Error, Result};
 use windows::core::Interface;
 use windows::Win32::Foundation::RECT;
-use windows::Win32::Graphics::Direct3D11::{
-    ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D, ID3D11VideoContext, ID3D11VideoDevice,
-    ID3D11VideoProcessor, ID3D11VideoProcessorEnumerator, ID3D11VideoProcessorInputView,
-    ID3D11VideoProcessorOutputView, D3D11_VIDEO_FRAME_FORMAT_PROGRESSIVE,
-    D3D11_VIDEO_PROCESSOR_COLOR_SPACE, D3D11_VIDEO_PROCESSOR_CONTENT_DESC,
-    D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC, D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC,
-    D3D11_VIDEO_PROCESSOR_STREAM, D3D11_VIDEO_PROCESSOR_ROTATION, D3D11_VIDEO_COLOR, D3D11_VIDEO_COLOR_0, D3D11_VIDEO_COLOR_RGBA, D3D11_VIDEO_USAGE_OPTIMAL_SPEED, D3D11_VPIV_DIMENSION_TEXTURE2D,
-    D3D11_VPOV_DIMENSION_TEXTURE2D,
-};
+use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::DXGI_RATIONAL;
+use windows::Win32::Graphics::Dxgi::IDXGIDevice;
 
 /// GPU-side D3D11 Video Processor performing BGRA -> NV12 conversion and optional scaling
 /// entirely on the NVIDIA GPU (zero CPU pixel conversion).
-/// Caches the input view for the reusable bridge texture to avoid per-frame COM allocations.
 pub struct Converter {
     video_device: ID3D11VideoDevice,
     video_context: ID3D11VideoContext,
     enumerator: ID3D11VideoProcessorEnumerator,
     processor: ID3D11VideoProcessor,
-    cached_in_ptr: usize,
-    cached_in_view: Option<ID3D11VideoProcessorInputView>,
+    device: ID3D11Device,
+    context: ID3D11DeviceContext,
+    /// Where the picture goes: the source size and the area of the output.
+    from: (i32, i32),
+    to: RECT,
+    whole: RECT,
+    /// Whether the pointer may be drawn on a piece of the screen instead of a copy of all of it.
+    /// NVIDIA's result is the same to the pixel if the size stays; with others or scaling it is not.
+    piecewise: bool,
+    in_views: Vec<(ID3D11Texture2D, ID3D11VideoProcessorInputView)>,
     out_views: Vec<(usize, ID3D11VideoProcessorOutputView)>,
+    /// A piece of the screen for the pointer to be drawn on.
+    patch: Option<(ID3D11Texture2D, i32, i32)>,
+    /// The whole screen, only where a piece will not do.
+    full: Option<ID3D11Texture2D>,
+    copies: bool,
+    /// Images since the pointer was last seen.
+    without: u32,
+}
+
+fn nvidia(device: &ID3D11Device) -> bool {
+    let of = || unsafe { device.cast::<IDXGIDevice>()?.GetAdapter()?.GetDesc() };
+    of().is_ok_and(|d| d.VendorId == NVIDIA)
+}
+
+/// One side of the piece around the pointer: the part to take, and which of it is written. Colours are
+/// kept for two pixels at a time, so it starts and ends evenly and has a rim that is only read.
+fn span(at: i32, len: i32, all: i32) -> Option<[i32; 4]> {
+    if at >= all || at + len <= 0 {
+        return None;
+    }
+    let (x, y) = ((at - 2).max(0) & !1, (at + len + 3).min(all) & !1);
+    let y = if at + len + 3 >= all { all } else { y };
+    Some([(x - 2).max(0), (y + 2).min(all), x, y])
 }
 
 /// The largest centred area of the same shape. Small differences from rounding are stretched away.
@@ -43,6 +68,19 @@ fn fit((iw, ih): (u32, u32), (ow, oh): (u32, u32)) -> RECT {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_piece_for_the_pointer_covers_it() {
+        assert_eq!(span(101, 32, 1920), Some([96, 138, 98, 136]));
+        assert_eq!(span(-5, 32, 1920), Some([0, 32, 0, 30]));
+        assert_eq!(span(1910, 32, 1920), Some([1906, 1920, 1908, 1920]));
+        assert_eq!(span(1920, 32, 1920), None);
+        for at in -31..1920 {
+            let [a, b, x, y] = span(at, 32, 1920).unwrap();
+            assert!(a % 2 == 0 && b % 2 == 0 && x % 2 == 0 && y % 2 == 0);
+            assert!(0 <= a && a <= x && y <= b && b <= 1920 && x <= at.max(0) && y >= (at + 32).min(1920));
+        }
+    }
 
     #[test]
     fn another_shape_gets_bars() {
@@ -106,12 +144,6 @@ impl Converter {
                     Error::Driver(format!("CreateVideoProcessor failed: {e}"))
                 })?;
 
-            let src_rect = RECT {
-                left: 0,
-                top: 0,
-                right: in_w as i32,
-                bottom: in_h as i32,
-            };
             // DXGI: 1 is upright, 2, 3 and 4 are 90, 180 and 270 degrees.
             let side = matches!(turn, 2 | 4);
             let dst_rect = fit(if side { (in_h, in_w) } else { (in_w, in_h) }, (out_w, out_h));
@@ -145,117 +177,122 @@ impl Converter {
             };
             video_context.VideoProcessorSetStreamColorSpace(&processor, 0, &input_color_space);
             video_context.VideoProcessorSetOutputColorSpace(&processor, &output_color_space);
-            video_context.VideoProcessorSetStreamSourceRect(&processor, 0, true, Some(&src_rect));
-            video_context.VideoProcessorSetStreamDestRect(&processor, 0, true, Some(&dst_rect));
-            video_context.VideoProcessorSetOutputTargetRect(&processor, true, Some(&whole));
-
             Ok(Self {
                 video_device,
                 video_context,
                 enumerator,
                 processor,
-                cached_in_ptr: 0,
-                cached_in_view: None,
-                out_views: Vec::with_capacity(4),
+                device: device.clone(),
+                context: context.clone(),
+                from: (in_w as i32, in_h as i32),
+                to: dst_rect,
+                whole,
+                piecewise: turn <= 1 && (in_w, in_h) == (out_w, out_h) && nvidia(device),
+                in_views: Vec::new(),
+                out_views: Vec::new(),
+                patch: None,
+                full: None,
+                copies: false,
+                without: 0,
             })
         }
     }
 
-    pub fn convert(
-        &mut self,
-        src_bgra: &ID3D11Texture2D,
-        dst_nv12: &ID3D11Texture2D,
-    ) -> Result<()> {
-        unsafe {
-            let src_ptr = src_bgra.as_raw() as usize;
-            if self.cached_in_ptr != src_ptr || self.cached_in_view.is_none() {
-                let in_desc = D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC {
-                    FourCC: 0,
-                    ViewDimension: D3D11_VPIV_DIMENSION_TEXTURE2D,
-                    Anonymous:
-                        windows::Win32::Graphics::Direct3D11::D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC_0 {
-                            Texture2D: windows::Win32::Graphics::Direct3D11::D3D11_TEX2D_VPIV {
-                                MipSlice: 0,
-                                ArraySlice: 0,
-                            },
-                        },
-                };
-                let mut in_view = None;
-                self.video_device
-                    .CreateVideoProcessorInputView(
-                        src_bgra,
-                        &self.enumerator,
-                        &in_desc,
-                        Some(&mut in_view),
-                    )
-                    .map_err(|e| Error::Nvenc {
-                        code: e.code().0,
-                        message: format!("CreateVideoProcessorInputView failed: {e}"),
-                    })?;
-                self.cached_in_ptr = src_ptr;
-                self.cached_in_view = in_view;
-            }
-
-            let dst_ptr = dst_nv12.as_raw() as usize;
-            let out_idx = match self.out_views.iter().position(|(p, _)| *p == dst_ptr) {
-                Some(i) => i,
-                None => {
-                    let out_desc = D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC {
-                        ViewDimension: D3D11_VPOV_DIMENSION_TEXTURE2D,
-                        Anonymous:
-                            windows::Win32::Graphics::Direct3D11::D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC_0 {
-                                Texture2D: windows::Win32::Graphics::Direct3D11::D3D11_TEX2D_VPOV {
-                                    MipSlice: 0,
-                                },
-                            },
-                    };
-                    let mut out_view = None;
-                    self.video_device
-                        .CreateVideoProcessorOutputView(
-                            dst_nv12,
-                            &self.enumerator,
-                            &out_desc,
-                            Some(&mut out_view),
-                        )
-                        .map_err(|e| Error::Nvenc {
-                            code: e.code().0,
-                            message: format!("CreateVideoProcessorOutputView failed: {e}"),
-                        })?;
-                    self.out_views.push((dst_ptr, out_view.unwrap()));
-                    self.out_views.len() - 1
-                }
-            };
-
-            let in_view_clone = self.cached_in_view.clone();
-            let stream = D3D11_VIDEO_PROCESSOR_STREAM {
-                Enable: true.into(),
-                OutputIndex: 0,
-                InputFrameOrField: 0,
-                PastFrames: 0,
-                FutureFrames: 0,
-                ppPastSurfaces: std::ptr::null_mut(),
-                pInputSurface: std::mem::ManuallyDrop::new(in_view_clone),
-                ppFutureSurfaces: std::ptr::null_mut(),
-                ppPastSurfacesRight: std::ptr::null_mut(),
-                pInputSurfaceRight: std::mem::ManuallyDrop::new(None),
-                ppFutureSurfacesRight: std::ptr::null_mut(),
-            };
-
-            let hr = self.video_context.VideoProcessorBlt(
-                &self.processor,
-                &self.out_views[out_idx].1,
-                0,
-                std::slice::from_ref(&stream),
-            );
-
-            let mut stream = stream;
-            let _ = std::mem::ManuallyDrop::take(&mut stream.pInputSurface);
-            let _ = std::mem::ManuallyDrop::take(&mut stream.pInputSurfaceRight);
-
-            hr.map_err(|e| Error::Nvenc {
-                code: e.code().0,
-                message: format!("VideoProcessorBlt failed: {e}"),
-            })
+    /// Turns an image into the encoder's colours, with the pointer on it.
+    pub fn convert(&mut self, image: &Image, dst: &ID3D11Texture2D) -> Result<()> {
+        let whole = RECT { left: 0, top: 0, right: self.from.0, bottom: self.from.1 };
+        let (to, all) = (self.to, self.whole);
+        let pointer = image.pointer.as_ref();
+        self.without = if pointer.is_some() { 0 } else { self.without.saturating_add(1) };
+        if self.copies || pointer.is_some() && !self.piecewise {
+            let t = baked(&self.device, &self.context, image, &mut self.full)?;
+            return self.blit(&t, dst, whole, to, all);
         }
+        if self.without == 300 && self.full.take().is_some() {
+            self.in_views.clear();
+        }
+        if let Err(e) = self.blit(image.texture, dst, whole, to, all) {
+            // Should a driver refuse the screen's own texture, a copy will do.
+            tracing::warn!("{e}");
+            self.copies = true;
+            self.in_views.clear();
+            return self.convert(image, dst);
+        }
+        let Some(p) = pointer else { return Ok(()) };
+        let Some((x, y)) = span(p.x, p.w, self.from.0).zip(span(p.y, p.h, self.from.1)) else { return Ok(()) };
+        let (w, h) = (x[1] - x[0], y[1] - y[0]);
+        let t = match &self.patch {
+            Some((t, pw, ph)) if *pw >= w && *ph >= h => t.clone(),
+            _ => {
+                let (pw, ph) = ((w.max(128) + 63) & !63, (h.max(128) + 63) & !63);
+                let t = texture(&self.device, pw as u32, ph as u32, D3D11_RESOURCE_MISC_GDI_COMPATIBLE.0 as u32)?;
+                self.patch = Some((t.clone(), pw, ph));
+                t
+            }
+        };
+        let part = D3D11_BOX { left: x[0] as u32, top: y[0] as u32, front: 0, right: x[1] as u32, bottom: y[1] as u32, back: 1 };
+        unsafe { self.context.CopySubresourceRegion(&t, 0, 0, 0, 0, image.texture, 0, Some(&part)) };
+        if let Err(e) = p.draw(&t, x[0], y[0]) {
+            tracing::warn!("pointer: {e}");
+            return Ok(());
+        }
+        self.blit(
+            &t,
+            dst,
+            RECT { left: 0, top: 0, right: w, bottom: h },
+            RECT { left: x[0], top: y[0], right: x[1], bottom: y[1] },
+            RECT { left: x[2], top: y[2], right: x[3], bottom: y[3] },
+        )
+    }
+
+    /// Scales the part `from` of a texture to the area `to`, and writes only what lies within `only`.
+    fn blit(&mut self, src: &ID3D11Texture2D, dst: &ID3D11Texture2D, from: RECT, to: RECT, only: RECT) -> Result<()> {
+        unsafe {
+            let view = self.in_view(src)?;
+            let out = self.out_view(dst)?;
+            let c = &self.video_context;
+            c.VideoProcessorSetStreamSourceRect(&self.processor, 0, true, Some(&from));
+            c.VideoProcessorSetStreamDestRect(&self.processor, 0, true, Some(&to));
+            c.VideoProcessorSetOutputTargetRect(&self.processor, true, Some(&only));
+            let mut stream = D3D11_VIDEO_PROCESSOR_STREAM {
+                Enable: true.into(),
+                pInputSurface: std::mem::ManuallyDrop::new(Some(view)),
+                ..Default::default()
+            };
+            let hr = c.VideoProcessorBlt(&self.processor, &out, 0, std::slice::from_ref(&stream));
+            std::mem::ManuallyDrop::drop(&mut stream.pInputSurface);
+            hr.map_err(|e| Error::Driver(format!("VideoProcessorBlt failed: {e}")))
+        }
+    }
+
+    fn in_view(&mut self, t: &ID3D11Texture2D) -> Result<ID3D11VideoProcessorInputView> {
+        if let Some((_, v)) = self.in_views.iter().find(|(k, _)| k == t) {
+            return Ok(v.clone());
+        }
+        let d = D3D11_VIDEO_PROCESSOR_INPUT_VIEW_DESC { ViewDimension: D3D11_VPIV_DIMENSION_TEXTURE2D, ..Default::default() };
+        let mut v = None;
+        unsafe { self.video_device.CreateVideoProcessorInputView(t, &self.enumerator, &d, Some(&mut v)) }
+            .map_err(|e| Error::Driver(format!("CreateVideoProcessorInputView failed: {e}")))?;
+        let v = v.ok_or_else(|| Error::Driver("no input view".into()))?;
+        // Windows takes turns with a few textures. A view keeps its texture, so old ones must go.
+        if self.in_views.len() >= 4 {
+            self.in_views.remove(0);
+        }
+        self.in_views.push((t.clone(), v.clone()));
+        Ok(v)
+    }
+
+    fn out_view(&mut self, t: &ID3D11Texture2D) -> Result<ID3D11VideoProcessorOutputView> {
+        let key = t.as_raw() as usize;
+        if let Some((_, v)) = self.out_views.iter().find(|(k, _)| *k == key) {
+            return Ok(v.clone());
+        }
+        let d = D3D11_VIDEO_PROCESSOR_OUTPUT_VIEW_DESC { ViewDimension: D3D11_VPOV_DIMENSION_TEXTURE2D, ..Default::default() };
+        let mut v = None;
+        unsafe { self.video_device.CreateVideoProcessorOutputView(t, &self.enumerator, &d, Some(&mut v)) }
+            .map_err(|e| Error::Driver(format!("CreateVideoProcessorOutputView failed: {e}")))?;
+        let v = v.ok_or_else(|| Error::Driver("no output view".into()))?;
+        self.out_views.push((key, v.clone()));
+        Ok(v)
     }
 }

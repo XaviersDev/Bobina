@@ -15,6 +15,8 @@ pub struct DisplayInfo {
     pub output_index: u32,
     pub width: u32,
     pub height: u32,
+    /// Refreshes a second.
+    pub hz: u32,
     pub is_primary: bool,
     /// Top left corner on the desktop, in pixels.
     pub x: i32,
@@ -75,6 +77,7 @@ unsafe fn build_display_info(
     let mut width = (coords.right - coords.left).unsigned_abs();
     let mut height = (coords.bottom - coords.top).unsigned_abs();
 
+    let mut hz = 0;
     // Query physical mode resolution and refresh rate (not DPI-scaled bounds).
     let wide_name: Vec<u16> = device_name
         .encode_utf16()
@@ -95,6 +98,7 @@ unsafe fn build_display_info(
             width = dm.dmPelsWidth;
             height = dm.dmPelsHeight;
         }
+        hz = dm.dmDisplayFrequency;
     }
 
     Ok(DisplayInfo {
@@ -103,6 +107,7 @@ unsafe fn build_display_info(
         output_index,
         width,
         height,
+        hz,
         is_primary,
         x: coords.left,
         y: coords.top,

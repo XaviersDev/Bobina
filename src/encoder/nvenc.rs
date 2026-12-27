@@ -1,3 +1,4 @@
+use crate::capture::Image;
 use crate::encoder::convert::Converter;
 use crate::encoder::detect::load_nvenc_api;
 use crate::encoder::nvenc_sys::*;
@@ -12,13 +13,6 @@ use windows::Win32::Graphics::Direct3D11::{
 };
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_NV12, DXGI_SAMPLE_DESC};
 
-const INPUT_RING_SIZE: usize = 3;
-
-struct InputSlot {
-    texture: ID3D11Texture2D,
-    registered: NvEncRegisteredPtr,
-}
-
 /// Hardware-accelerated NVIDIA NVENC encoder backed by `nvEncodeAPI64.dll`.
 pub struct NvencEncoder {
     _lib: Library,
@@ -26,9 +20,9 @@ pub struct NvencEncoder {
     profile: NvencApiProfile,
     encoder: NvEncPtr,
     bitstream_buf: NvEncOutputPtr,
-    slots: Vec<InputSlot>,
-    slot_idx: usize,
-    last_slot_idx: usize,
+    /// One is enough: an encode is waited for before the next image comes.
+    input: ID3D11Texture2D,
+    registered: NvEncRegisteredPtr,
     converter: Converter,
     pub config: EncoderConfig,
     frame_idx: u32,
@@ -127,6 +121,10 @@ impl NvencEncoder {
             encode_cfg.rcParams.targetQuality = quality(config.codec);
             // Two passes and adaptive quantization stay off: either takes 35 MB of video memory.
 
+            // One reference image. More are hardly ever used, and each takes video memory: 10 MB at 60 fps, 50 at 240.
+            let at = if config.codec == Codec::H264 { 60 } else { 32 };
+            encode_cfg.encodeCodecConfig.bytes[at..at + 4].copy_from_slice(&1u32.to_le_bytes());
+
             // Left to itself the driver stays in the main tier and then refuses the bitrate.
             if config.codec == Codec::Av1 {
                 if let Some(level) = av1_high_tier(out_w, out_h, config.fps, bps / 2 * 3) {
@@ -202,12 +200,11 @@ impl NvencEncoder {
                 });
             }
 
-            // Pre-allocate NV12 input texture ring and register with NVENC.
+            // The NV12 texture the encoder reads.
             let reg_fn = fn_list.nvEncRegisterResource.ok_or_else(|| {
                 Error::Driver("nvEncRegisterResource missing".into())
             })?;
-            let mut slots = Vec::with_capacity(INPUT_RING_SIZE);
-            for _ in 0..INPUT_RING_SIZE {
+            let (input, registered) = {
                 let tex_desc = D3D11_TEXTURE2D_DESC {
                     Width: out_w,
                     Height: out_h,
@@ -252,11 +249,8 @@ impl NvencEncoder {
                         message: format!("nvEncRegisterResource failed ({})", status_name(status)),
                     });
                 }
-                slots.push(InputSlot {
-                    texture: tex,
-                    registered: reg.registeredResource,
-                });
-            }
+                (tex, reg.registeredResource)
+            };
 
             // Query sequence header (SPS/PPS/VPS or AV1 sequence header).
             let mut sequence_params = Vec::new();
@@ -282,9 +276,8 @@ impl NvencEncoder {
                 profile,
                 encoder,
                 bitstream_buf: bs.bitstreamBuffer,
-                slots,
-                slot_idx: 0,
-                last_slot_idx: 0,
+                input,
+                registered,
                 converter,
                 config: EncoderConfig {
                     width: out_w,
@@ -309,26 +302,13 @@ impl NvencEncoder {
         &self.sequence_params
     }
 
-    /// Converts a BGRA frame on the NVIDIA GPU to NV12 and encodes it via NVENC.
-    /// When `src_bgra` is `None`, re-encodes the last converted NV12 surface directly
-    /// (zero cross-adapter copy and zero color-conversion overhead on static frames).
-    pub fn encode_frame_opt(
-        &mut self,
-        src_bgra: Option<&ID3D11Texture2D>,
-        pts_100ns: u64,
-        force_idr: bool,
-    ) -> Result<Option<EncodedPacket>> {
-        let slot_i = if let Some(tex) = src_bgra {
-            let i = self.slot_idx;
-            self.slot_idx = (self.slot_idx + 1) % self.slots.len();
-            self.converter.convert(tex, &self.slots[i].texture)?;
-            self.last_slot_idx = i;
-            i
-        } else {
-            self.last_slot_idx
-        };
-        let slot = &self.slots[slot_i];
+    /// Takes over an image. It is encoded by the next call of `encode`, and by all after it until another comes.
+    pub fn load(&mut self, image: &Image) -> Result<()> {
+        // The last encode has ended by now, so its input may be overwritten.
+        self.converter.convert(image, &self.input)
+    }
 
+    pub fn encode(&mut self, pts_100ns: u64, force_idr: bool) -> Result<Option<EncodedPacket>> {
         unsafe {
             let map_fn = self.fn_list.nvEncMapInputResource.ok_or_else(|| {
                 Error::Driver("nvEncMapInputResource missing".into())
@@ -348,7 +328,7 @@ impl NvencEncoder {
 
             let mut map = NV_ENC_MAP_INPUT_RESOURCE {
                 version: self.profile.map_input_ver,
-                registeredResource: slot.registered,
+                registeredResource: self.registered,
                 ..Default::default()
             };
             let status = map_fn(self.encoder, &mut map);
@@ -441,10 +421,8 @@ impl Drop for NvencEncoder {
     fn drop(&mut self) {
         unsafe {
             if let Some(unreg) = self.fn_list.nvEncUnregisterResource {
-                for slot in self.slots.drain(..) {
-                    if !slot.registered.is_null() {
-                        let _ = unreg(self.encoder, slot.registered);
-                    }
+                if !self.registered.is_null() {
+                    let _ = unreg(self.encoder, self.registered);
                 }
             }
             if !self.bitstream_buf.is_null() {

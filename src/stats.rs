@@ -112,6 +112,19 @@ impl Stats {
             .sum()
     }
 
+    /// Frames a second of the program in front, as exactly as the time between two calls allows. None if
+    /// another one has come to the front since the last call.
+    pub fn pace(&mut self) -> Option<f32> {
+        let other = self.follow();
+        let sec = self.at.elapsed().as_secs_f32().max(0.001);
+        self.at = Instant::now();
+        let frames = self.count();
+        let drawn = frames.wrapping_sub(self.frames) as f32 / sec;
+        self.frames = frames;
+        // Without a look into the program all screens are counted, and that says nothing about this one.
+        (!other && self.process.is_some() && drawn < 5000.0).then_some(drawn)
+    }
+
     pub fn read(&mut self) -> Reading {
         let other = self.follow();
         let sec = self.at.elapsed().as_secs_f64().max(0.001);

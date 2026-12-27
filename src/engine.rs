@@ -184,7 +184,7 @@ struct Video {
 impl Video {
     fn open(cfg: &Settings) -> Result<Self> {
         let gpu = open_gpu(&cfg.gpu, find_display(&cfg.display)?.adapter_luid)?;
-        let screen = Screen::open(&cfg.display, &gpu, cfg.cursor)?;
+        let screen = Screen::open(&cfg.display, &gpu, cfg.cursor, cfg.fps)?;
         let size = (screen.w, screen.h, screen.turn);
         let (w, h) = if matches!(size.2, 2 | 4) { (size.1, size.0) } else { (size.0, size.1) };
         let (w, h) = cfg.output(w, h);
@@ -205,21 +205,31 @@ impl Video {
         Ok(Self { gpu, screen, enc, ready: Vec::new(), size, drawn: false })
     }
 
+    /// Hands a new image to the encoder, if there is one.
+    fn look(&mut self, pointer: bool) -> Result<()> {
+        let (gpu, enc, ready, size, drawn) = (&self.gpu, &mut self.enc, &mut self.ready, &mut self.size, &mut self.drawn);
+        self.screen.grab(gpu, pointer, 0, &mut |i| {
+            let now = (i.w, i.h, i.turn);
+            if now != *size {
+                tracing::info!("screen is now {}x{}", now.0, now.1);
+                enc.set_input(gpu, now.0, now.1, now.2)?;
+                *size = now;
+            }
+            enc.load(i, ready)?;
+            *drawn = true;
+            Ok(())
+        })?;
+        Ok(())
+    }
+
     /// Encodes the frame for `pts`: a new image if there is one, otherwise the last one again.
     /// False if there is no image yet. What is ready comes back in `out`.
     fn frame(&mut self, pts: u64, key: bool, pointer: bool, out: &mut Vec<Packet>) -> Result<bool> {
-        let image = self.screen.grab(&self.gpu, pointer, 0)?;
-        let size = (self.screen.w, self.screen.h, self.screen.turn);
-        if image.is_some() && size != self.size {
-            tracing::info!("screen is now {}x{}", size.0, size.1);
-            self.enc.set_input(&self.gpu, size.0, size.1, size.2)?;
-            self.size = size;
-        }
-        if image.is_none() && !self.drawn {
+        self.look(pointer)?;
+        if !self.drawn {
             return Ok(false);
         }
-        self.drawn = true;
-        self.enc.encode(image.as_ref(), pts, key, &mut self.ready)?;
+        self.enc.encode(pts, key, &mut self.ready)?;
         out.extend(self.ready.drain(..).map(|p| Packet { track: 0, key: p.is_keyframe, pts: p.pts_100ns, data: p.data }));
         Ok(true)
     }
@@ -322,10 +332,19 @@ fn run(cfg: &Settings, controls: Arc<Controls>, rx: Receiver<Cmd>, notify: &Noti
             }
         }
 
-        // One image per video frame is copied, however fast the game runs.
-        let now = clock.now();
-        if now < pace.due() {
-            sleeper.wait(pace.due() - now);
+        // One image per video frame is copied, or two on a fast screen, however fast the game runs.
+        loop {
+            let left = pace.due().saturating_sub(clock.now());
+            let Some(arrived) = video.screen.arrived().filter(|_| left > 0) else {
+                sleeper.wait(left);
+                break;
+            };
+            if !sleeper.wait_or(left, arrived) {
+                break;
+            }
+            if let Err(e) = video.look(pointer) {
+                break 'work Err(e);
+            }
         }
         let (pts, lost) = pace.take(clock.now());
         skipped += lost;

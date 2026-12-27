@@ -1,6 +1,6 @@
 # Bobina
 
-Screen recorder with instant replay for Windows. Written in Rust. NVIDIA, AMD and Intel (beta). About 80 MB of video memory at 1080p 60.
+Screen recorder with instant replay for Windows. Written in Rust. NVIDIA, AMD and Intel (beta). From 37 MB of video memory at 1080p 60.
 
 [Download](https://github.com/XaviersDev/Bobina/releases/latest/download/bobina-setup.exe), [website](https://xaviersdev.github.io/Bobina/), [community on Fluxer](https://fluxer.gg/tsNKkV1B), [Русский](README.ru.md)
 

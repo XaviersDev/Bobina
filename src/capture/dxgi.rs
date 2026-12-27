@@ -1,34 +1,31 @@
 use super::display::{find_adapter_by_luid, DisplayInfo};
+use super::pointer::{Pointer, Reader};
 use super::tone::{self, Tone};
+use super::{Image, Take};
 use crate::error::{Error, Result};
 use windows::core::Interface;
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_R16G16B16A16_FLOAT, DXGI_SAMPLE_DESC};
 use windows::Win32::Graphics::Dxgi::*;
-use windows::Win32::Graphics::Gdi::DeleteObject;
-use windows::Win32::UI::WindowsAndMessaging::{
-    DrawIconEx, GetCursorInfo, GetIconInfo, CURSORINFO, CURSOR_SHOWING, DI_NORMAL, HICON, ICONINFO,
-};
 
-#[derive(Clone, Copy, PartialEq, Default)]
-struct Pointer {
-    shown: bool,
-    x: i32,
-    y: i32,
-    shape: isize,
-}
+/// How long the copy is kept once the pointer is gone.
+const KEEP: std::time::Duration = std::time::Duration::from_secs(3);
 
-/// Desktop Duplication. It leaves the mouse pointer out of the image, so the pointer is drawn on a copy.
+/// Desktop Duplication. The image is read where Windows keeps it. It comes without the mouse pointer;
+/// that is told separately.
 pub struct Duplication {
-    context: ID3D11DeviceContext,
     dup: IDXGIOutputDuplication,
-    clean: ID3D11Texture2D,
-    /// Only on an HDR screen.
-    tone: Option<Tone>,
-    with_pointer: Option<ID3D11Texture2D>,
+    /// Only on an HDR screen: the image in ordinary colours.
+    tone: Option<(Tone, ID3D11Texture2D)>,
+    device: ID3D11Device,
+    context: ID3D11DeviceContext,
+    /// The last image, only while the pointer is to be seen: when it moves over a still screen, Windows
+    /// tells so, but without a picture. In a game that hides the pointer there is no copy.
+    copy: Option<ID3D11Texture2D>,
+    seen: std::time::Instant,
     origin: (i32, i32),
-    pointer: Pointer,
-    hotspot: (isize, i32, i32),
+    reader: Reader,
+    pointer: Option<Pointer>,
     filled: bool,
     opened: std::time::Instant,
     pub w: u32,
@@ -69,23 +66,24 @@ impl Duplication {
             let d = dup.GetDesc();
             // The image arrives unturned: on a portrait screen its sides are swapped.
             let (w, h) = (d.ModeDesc.Width.max(1), d.ModeDesc.Height.max(1));
-            let clean = texture(device, w, h, 0)?;
             let tone = if hdr {
                 let white = tone::white(&info.device_name);
                 tracing::info!("hdr screen, white at {white} nits");
-                Some(Tone::new(device, context, &clean, white)?)
+                let plain = texture(device, w, h, 0)?;
+                Some((Tone::new(device, context, &plain, white)?, plain))
             } else {
                 None
             };
             Ok(Self {
-                context: context.clone(),
-                clean,
                 tone,
-                with_pointer: None,
+                device: device.clone(),
+                context: context.clone(),
+                copy: None,
+                seen: std::time::Instant::now(),
                 dup,
                 origin: (info.x, info.y),
-                pointer: Pointer::default(),
-                hotspot: (0, 0, 0),
+                reader: Reader::default(),
+                pointer: None,
                 filled: false,
                 opened: std::time::Instant::now(),
                 w,
@@ -95,102 +93,69 @@ impl Duplication {
         }
     }
 
-    /// The newest image, or None if nothing has changed since the last call.
-    pub fn grab(&mut self, device: &ID3D11Device, pointer: bool, wait: u32) -> Result<Option<ID3D11Texture2D>> {
-        let fresh = self.pull(wait)?;
-        if !self.filled {
-            return Ok(None);
-        }
-        let p = if pointer && self.turn <= 1 { self.read_pointer() } else { Pointer::default() };
-        let moved = p != self.pointer;
-        self.pointer = p;
-        if !fresh && !moved {
-            return Ok(None);
-        }
-        if p.shown {
-            match self.draw_pointer(device, p) {
-                Ok(t) => return Ok(Some(t)),
-                Err(e) => tracing::warn!("pointer: {e}"),
-            }
-        }
-        Ok(Some(self.clean.clone()))
-    }
-
-    fn pull(&mut self, wait: u32) -> Result<bool> {
+    /// Hands the newest image to `take`. False if nothing has changed since the last call.
+    pub fn grab(&mut self, pointer: bool, wait: u32, take: Take) -> Result<bool> {
         let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
         let mut res = None;
-        unsafe {
-            match self.dup.AcquireNextFrame(wait, &mut info, &mut res) {
-                Ok(()) => {}
-                Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => return Ok(false),
-                Err(e) if e.code() == DXGI_ERROR_DEVICE_REMOVED || e.code() == DXGI_ERROR_DEVICE_RESET => {
-                    return Err(e.into())
-                }
-                Err(_) => return Err(Error::Lost),
-            }
-            // A move of the pointer alone comes without a present time. So does the very first image if it is
-            // asked for too early: it is black. A real one follows with the next refresh.
-            let early = !self.filled && self.opened.elapsed().as_millis() < 1000;
-            let new = info.LastPresentTime != 0 || (!self.filled && !early);
-            let mut same = true;
-            if new {
-                if let Some(t) = res.and_then(|r| r.cast::<ID3D11Texture2D>().ok()) {
-                    let mut d = D3D11_TEXTURE2D_DESC::default();
-                    t.GetDesc(&mut d);
-                    same = d.Width == self.w && d.Height == self.h;
-                    if same {
-                        match &mut self.tone {
-                            Some(tone) if d.Format == DXGI_FORMAT_R16G16B16A16_FLOAT => tone.draw(&t)?,
-                            _ => self.context.CopyResource(&self.clean, &t),
-                        }
-                        self.filled = true;
-                    }
-                }
-            }
-            // Released at once: a held frame would stall the desktop.
-            let _ = self.dup.ReleaseFrame();
-            if !same {
+        match unsafe { self.dup.AcquireNextFrame(wait, &mut info, &mut res) } {
+            Ok(()) => {}
+            Err(e) if e.code() == DXGI_ERROR_WAIT_TIMEOUT => return Ok(false),
+            Err(e) if e.code() == DXGI_ERROR_DEVICE_REMOVED || e.code() == DXGI_ERROR_DEVICE_RESET => return Err(e.into()),
+            Err(_) => return Err(Error::Lost),
+        }
+        let r = self.pass(&info, res, pointer, take);
+        // The image belongs to Windows again.
+        let _ = unsafe { self.dup.ReleaseFrame() };
+        r
+    }
+
+    fn pass(&mut self, info: &DXGI_OUTDUPL_FRAME_INFO, res: Option<IDXGIResource>, pointer: bool, take: Take) -> Result<bool> {
+        // A move of the pointer alone comes without a present time. So does the very first image if it is
+        // asked for too early: it is black. A real one follows with the next refresh.
+        let early = !self.filled && self.opened.elapsed().as_millis() < 1000;
+        let new = info.LastPresentTime != 0 || (!self.filled && !early);
+        let p = if pointer && self.turn <= 1 { self.reader.read(self.origin, self.w, self.h) } else { None };
+        if !new && (!self.filled || p == self.pointer) {
+            return Ok(false);
+        }
+        if p.is_some() {
+            self.seen = std::time::Instant::now();
+        } else if self.seen.elapsed() > KEEP {
+            self.copy = None;
+        }
+        let image;
+        let texture = if new {
+            let Some(t) = res.and_then(|r| r.cast::<ID3D11Texture2D>().ok()) else { return Ok(false) };
+            let mut d = D3D11_TEXTURE2D_DESC::default();
+            unsafe { t.GetDesc(&mut d) };
+            if d.Width != self.w || d.Height != self.h {
                 return Err(Error::Lost);
             }
-            Ok(new && self.filled)
-        }
-    }
-
-    fn read_pointer(&mut self) -> Pointer {
-        let mut c = CURSORINFO { cbSize: size_of::<CURSORINFO>() as u32, ..Default::default() };
-        unsafe {
-            if GetCursorInfo(&mut c).is_err() || c.flags.0 & CURSOR_SHOWING.0 == 0 || c.hCursor.is_invalid() {
-                return Pointer::default();
+            match &mut self.tone {
+                Some((tone, plain)) if d.Format == DXGI_FORMAT_R16G16B16A16_FLOAT => {
+                    tone.draw(&t)?;
+                    &*plain
+                }
+                _ => {
+                    if p.is_some() && self.copy.is_none() {
+                        self.copy = Some(texture(&self.device, self.w, self.h, 0)?);
+                    }
+                    if let Some(c) = &self.copy {
+                        unsafe { self.context.CopyResource(c, &t) };
+                    }
+                    image = t;
+                    &image
+                }
             }
-        }
-        let (x, y) = (c.ptScreenPos.x - self.origin.0, c.ptScreenPos.y - self.origin.1);
-        if x < -64 || y < -64 || x > self.w as i32 + 64 || y > self.h as i32 + 64 {
-            return Pointer::default();
-        }
-        Pointer { shown: true, x, y, shape: c.hCursor.0 as isize }
-    }
-
-    fn draw_pointer(&mut self, device: &ID3D11Device, p: Pointer) -> Result<ID3D11Texture2D> {
-        unsafe {
-            if self.with_pointer.is_none() {
-                self.with_pointer = Some(texture(device, self.w, self.h, D3D11_RESOURCE_MISC_GDI_COMPATIBLE.0 as u32)?);
+        } else {
+            match (&self.copy, &self.tone) {
+                (Some(c), _) | (None, Some((_, c))) => c,
+                // The next change of the screen brings the pointer with it.
+                _ => return Ok(false),
             }
-            let t = self.with_pointer.clone().unwrap();
-            let shape = HICON(p.shape as *mut _);
-            if self.hotspot.0 != p.shape {
-                let mut i = ICONINFO::default();
-                GetIconInfo(shape, &mut i)?;
-                let _ = DeleteObject(i.hbmMask);
-                let _ = DeleteObject(i.hbmColor);
-                self.hotspot = (p.shape, i.xHotspot as i32, i.yHotspot as i32);
-            }
-            self.context.CopyResource(&t, &self.clean);
-            let s: IDXGISurface1 = t.cast()?;
-            let dc = s.GetDC(false)?;
-            let r = DrawIconEx(dc, p.x - self.hotspot.1, p.y - self.hotspot.2, shape, 0, 0, 0, None, DI_NORMAL);
-            s.ReleaseDC(None)?;
-            r?;
-            Ok(t)
-        }
+        };
+        (self.filled, self.pointer) = (true, p);
+        take(&Image { texture, pointer: p, w: self.w, h: self.h, turn: self.turn })?;
+        Ok(true)
     }
 }

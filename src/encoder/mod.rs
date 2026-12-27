@@ -7,9 +7,9 @@ mod nvenc_sys;
 
 pub use detect::{cards, open_gpu, Card, Gpu, NVIDIA};
 
+use crate::capture::Image;
 use crate::error::{Error, Result};
 use crate::settings::Codec;
-use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
 
 #[derive(Debug, Clone)]
 pub struct EncoderConfig {
@@ -52,10 +52,19 @@ impl Encoder {
         mf::MfEncoder::new(gpu, config).map(|e| Self::Mf(Box::new(e)))
     }
 
-    pub fn encode(&mut self, image: Option<&ID3D11Texture2D>, pts: u64, key: bool, out: &mut Vec<EncodedPacket>) -> Result<()> {
+    /// Takes over an image of the screen.
+    pub fn load(&mut self, image: &Image, out: &mut Vec<EncodedPacket>) -> Result<()> {
         match self {
-            Self::Nvenc(e) => e.encode_frame_opt(image, pts, key).map(|p| out.extend(p)),
-            Self::Mf(e) => e.encode(image, pts, key, out),
+            Self::Nvenc(e) => e.load(image),
+            Self::Mf(e) => e.load(image, out),
+        }
+    }
+
+    /// Encodes the image taken over last.
+    pub fn encode(&mut self, pts: u64, key: bool, out: &mut Vec<EncodedPacket>) -> Result<()> {
+        match self {
+            Self::Nvenc(e) => e.encode(pts, key).map(|p| out.extend(p)),
+            Self::Mf(e) => e.encode(pts, key, out),
         }
     }
 

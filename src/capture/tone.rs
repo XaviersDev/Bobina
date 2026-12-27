@@ -141,6 +141,12 @@ pub fn white(name: &str) -> f32 {
     }
 }
 
+/// The same, asked of a screen that is not open yet.
+pub fn hdr_screen(info: &super::display::DisplayInfo) -> bool {
+    let a = super::display::find_adapter_by_luid(info.adapter_luid);
+    a.is_ok_and(|a| unsafe { a.EnumOutputs(info.output_index) }.and_then(|o| o.cast()).is_ok_and(|o| is_hdr(&o)))
+}
+
 /// Whether an image needs this at all.
 pub fn is_hdr(output: &windows::Win32::Graphics::Dxgi::IDXGIOutput1) -> bool {
     use windows::Win32::Graphics::Dxgi::Common::DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020;

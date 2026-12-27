@@ -2,6 +2,7 @@
 
 use super::convert::Converter;
 use super::{EncodedPacket, EncoderConfig, Gpu};
+use crate::capture::Image;
 use crate::error::{Error, Result};
 use crate::settings::Codec;
 use crate::storage::split_annex_b_nals;
@@ -24,6 +25,7 @@ pub struct MfEncoder {
     pub header: Vec<u8>,
     /// Images the encoder has asked for.
     wanted: u32,
+    next: Option<IMFSample>,
     last: Option<IMFSample>,
     /// Images that were shown more than once: the encoder may still read them.
     shown: VecDeque<IMFSample>,
@@ -172,6 +174,7 @@ impl MfEncoder {
             converter,
             header: Vec::new(),
             wanted: 0,
+            next: None,
             last: None,
             shown: VecDeque::new(),
             streams: (i[0], o[0]),
@@ -202,9 +205,24 @@ impl MfEncoder {
         }
     }
 
+    /// Takes over an image for the next call of `encode`.
+    pub fn load(&mut self, image: &Image, out: &mut Vec<EncodedPacket>) -> Result<()> {
+        unsafe {
+            self.next = None;
+            let s = self.surface(out)?;
+            let buffer = s.GetBufferByIndex(0)?;
+            let mut p = std::ptr::null_mut();
+            buffer.cast::<IMFDXGIBuffer>()?.GetResource(&ID3D11Texture2D::IID, &mut p)?;
+            self.converter.convert(image, &ID3D11Texture2D::from_raw(p))?;
+            buffer.SetCurrentLength(buffer.cast::<IMF2DBuffer>()?.GetContiguousLength()?)?;
+            self.next = Some(s);
+            Ok(())
+        }
+    }
+
     /// Hands in an image, or the last one again, and appends what is ready to `out`. The encoder works
     /// a frame or two behind, so the packets belong to earlier images.
-    pub fn encode(&mut self, image: Option<&ID3D11Texture2D>, pts: u64, key: bool, out: &mut Vec<EncodedPacket>) -> Result<()> {
+    pub fn encode(&mut self, pts: u64, key: bool, out: &mut Vec<EncodedPacket>) -> Result<()> {
         let from = Instant::now();
         self.collect(out)?;
         while self.wanted == 0 {
@@ -215,15 +233,8 @@ impl MfEncoder {
             self.collect(out)?;
         }
         unsafe {
-            let sample = match image {
-                Some(t) => {
-                    let s = self.surface(out)?;
-                    let b: IMFDXGIBuffer = s.GetBufferByIndex(0)?.cast()?;
-                    let mut p = std::ptr::null_mut();
-                    b.GetResource(&ID3D11Texture2D::IID, &mut p)?;
-                    self.converter.convert(t, &ID3D11Texture2D::from_raw(p))?;
-                    let buffer = s.GetBufferByIndex(0)?;
-                    buffer.SetCurrentLength(buffer.cast::<IMF2DBuffer>()?.GetContiguousLength()?)?;
+            let sample = match self.next.take() {
+                Some(s) => {
                     self.last = Some(s.clone());
                     s
                 }

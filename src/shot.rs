@@ -1,4 +1,4 @@
-use crate::capture::{display::find_display, make_device, read_pixels, Screen};
+use crate::capture::{display::find_display, make_device, pointer::baked, read_pixels, Screen};
 use crate::encoder::Gpu;
 use crate::error::{Error, Result};
 use std::path::Path;
@@ -9,17 +9,20 @@ pub fn take(display: &str, pointer: bool, path: &Path) -> Result<u64> {
     let info = find_display(display)?;
     let (device, context) = make_device(&info)?;
     let dev = Gpu { device, context, luid: info.adapter_luid, vendor: 0 };
-    let mut screen = Screen::open(display, &dev, pointer)?;
+    let mut screen = Screen::open(display, &dev, pointer, 0)?;
     let end = Instant::now() + Duration::from_secs(2);
-    let image = loop {
-        if let Some(t) = screen.grab(&dev, pointer, 50)? {
-            break t;
-        }
+    let mut image = None;
+    while image.is_none() {
+        screen.grab(&dev, pointer, 50, &mut |i| {
+            let t = baked(&dev.device, &dev.context, i, &mut None)?;
+            image = Some(read_pixels(&dev.device, &dev.context, &t)?);
+            Ok(())
+        })?;
         if Instant::now() > end {
-            return Err(Error::Capture("no image".into()));
+            break;
         }
-    };
-    let (w, h, bgra) = read_pixels(&dev.device, &dev.context, &image)?;
+    }
+    let (w, h, bgra) = image.ok_or_else(|| Error::Capture("no image".into()))?;
     let (w, h, rgb) = upright(w as usize, h as usize, &bgra, screen.turn);
     let light = rgb.iter().map(|v| *v as u64).sum::<u64>() * 100 / rgb.len().max(1) as u64;
     if let Some(d) = path.parent() {

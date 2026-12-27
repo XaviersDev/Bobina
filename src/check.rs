@@ -11,22 +11,22 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-/// Memory of this process on the card in MB, processor time in ms.
-fn load(card: &Card) -> (u64, u64) {
+/// Memory of this process in MB, on the card and beside it, and processor time in ms.
+fn load(card: &Card) -> ([u64; 2], u64) {
     use windows::core::Interface;
     use windows::Win32::Foundation::FILETIME;
     use windows::Win32::Graphics::Dxgi::*;
     use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
     let (mut a, mut b, mut kernel, mut user) = Default::default();
     let ms = |f: FILETIME| ((f.dwHighDateTime as u64) << 32 | f.dwLowDateTime as u64) / 10_000;
-    let mut m = 0;
+    let mut m = [0; 2];
     unsafe {
         let _ = GetProcessTimes(GetCurrentProcess(), &mut a, &mut b, &mut kernel, &mut user);
         if let Ok(ad) = card.adapter.cast::<IDXGIAdapter3>() {
-            for group in [DXGI_MEMORY_SEGMENT_GROUP_LOCAL, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL] {
+            for (m, group) in m.iter_mut().zip([DXGI_MEMORY_SEGMENT_GROUP_LOCAL, DXGI_MEMORY_SEGMENT_GROUP_NON_LOCAL]) {
                 let mut i = DXGI_QUERY_VIDEO_MEMORY_INFO::default();
                 let _ = ad.QueryVideoMemoryInfo(0, group, &mut i);
-                m += i.CurrentUsage >> 20;
+                *m = i.CurrentUsage >> 20;
             }
         }
     }
@@ -123,9 +123,9 @@ pub fn run(report: Option<PathBuf>) -> i32 {
         std::thread::sleep(Duration::from_secs(1));
         let (_, cpu) = load(&card);
         std::thread::sleep(Duration::from_secs(3));
-        let (memory, after) = load(&card);
+        let ([memory, beside], after) = load(&card);
         let cores = std::thread::available_parallelism().map_or(1, |n| n.get() as u64);
-        line(true, format!("{name}: video memory {memory} MB, processor {:.2} %", (after - cpu) as f64 / 30.0 / cores as f64));
+        line(true, format!("{name}: video memory {memory} MB and {beside} MB of ordinary, processor {:.2} %", (after - cpu) as f64 / 30.0 / cores as f64));
         let again = dir.join(format!("replay {:x} {} {fps}.{}", card.vendor, codec.label(), format.ext()));
         engine.send(Cmd::Save(again.clone(), Duration::ZERO));
         std::thread::sleep(Duration::from_millis(500));
