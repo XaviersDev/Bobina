@@ -12,7 +12,7 @@ use windows::Win32::Graphics::Direct3D11::{
     ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D, D3D11_BIND_RENDER_TARGET,
     D3D11_BIND_SHADER_RESOURCE, D3D11_TEXTURE2D_DESC, D3D11_USAGE_DEFAULT,
 };
-use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_NV12, DXGI_SAMPLE_DESC};
+use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_NV12, DXGI_FORMAT_P010, DXGI_SAMPLE_DESC};
 
 /// Hardware-accelerated NVIDIA NVENC encoder backed by `nvEncodeAPI64.dll`.
 pub struct NvencEncoder {
@@ -32,11 +32,18 @@ pub struct NvencEncoder {
 }
 
 impl NvencEncoder {
-    pub fn new(
-        device: &ID3D11Device,
-        context: &ID3D11DeviceContext,
-        config: EncoderConfig,
-    ) -> Result<Self> {
+    pub fn new(device: &ID3D11Device, context: &ID3D11DeviceContext, config: EncoderConfig) -> Result<Self> {
+        if config.codec != Codec::H264 {
+            match Self::open(device, context, config.clone(), true) {
+                Err(e) => tracing::warn!("10 bits: {e}"),
+                done => return done,
+            }
+        }
+        Self::open(device, context, config, false)
+    }
+
+    /// `deep` asks for 10 bits a colour. It is not a must.
+    fn open(device: &ID3D11Device, context: &ID3D11DeviceContext, config: EncoderConfig, deep: bool) -> Result<Self> {
         let (_lib, fn_list, profile) = load_nvenc_api()?;
         let codec_guid = codec_to_guid(config.codec);
         let preset_guid = NV_ENC_PRESET_P4_GUID;
@@ -99,6 +106,7 @@ impl NvencEncoder {
                 return Err(Error::CodecUnsupported(config.codec.label()));
             }
 
+            let deep = deep && ten_bits(&fn_list, &profile, encoder, config.codec);
             let gop_frames = config.fps.max(15);
             let mut encode_cfg = preset_cfg.presetCfg;
             encode_cfg.version = profile.config_ver;
@@ -112,7 +120,7 @@ impl NvencEncoder {
             let bps = config.mbps.saturating_mul(1_000_000);
             encode_cfg.rcParams.maxBitRate = bps;
             encode_cfg.rcParams.vbvBufferSize = bps;
-            encode_cfg.rcParams.targetQuality = quality(config.codec);
+            encode_cfg.rcParams.targetQuality = quality(config.codec, deep);
             if config.codec != Codec::Av1 {
                 // Colours are saved on first, and in the dark that shows as patches.
                 (encode_cfg.rcParams.cbQPIndexOffset, encode_cfg.rcParams.crQPIndexOffset) = (-6, -6);
@@ -133,6 +141,17 @@ impl NvencEncoder {
             // One reference image. More are hardly ever used, and each takes video memory: 10 MB at 60 fps, 50 at 240.
             let at = if config.codec == Codec::H264 { 60 } else { 32 };
             encode_cfg.encodeCodecConfig.bytes[at..at + 4].copy_from_slice(&1u32.to_le_bytes());
+
+            if deep {
+                // Four times the shades. H.264 has them too, but hardly anything plays that.
+                if config.codec == Codec::Hevc {
+                    encode_cfg.profileGUID = NV_ENC_HEVC_PROFILE_MAIN10_GUID;
+                }
+                let at = if config.codec == Codec::Hevc { 200 } else { 112 };
+                for at in [at, at + 4] {
+                    encode_cfg.encodeCodecConfig.bytes[at..at + 4].copy_from_slice(&10u32.to_le_bytes());
+                }
+            }
 
             // Left to itself the driver stays in the main tier and then refuses the bitrate.
             if config.codec == Codec::Av1 {
@@ -209,7 +228,7 @@ impl NvencEncoder {
                 });
             }
 
-            // The NV12 texture the encoder reads.
+            // The texture the encoder reads.
             let reg_fn = fn_list.nvEncRegisterResource.ok_or_else(|| {
                 Error::Driver("nvEncRegisterResource missing".into())
             })?;
@@ -219,7 +238,7 @@ impl NvencEncoder {
                     Height: out_h,
                     MipLevels: 1,
                     ArraySize: 1,
-                    Format: DXGI_FORMAT_NV12,
+                    Format: if deep { DXGI_FORMAT_P010 } else { DXGI_FORMAT_NV12 },
                     SampleDesc: DXGI_SAMPLE_DESC {
                         Count: 1,
                         Quality: 0,
@@ -232,7 +251,7 @@ impl NvencEncoder {
                 let mut tex = None;
                 device.CreateTexture2D(&tex_desc, None, Some(&mut tex))?;
                 let tex = tex.ok_or_else(|| {
-                    Error::Driver("Failed to allocate NV12 surface".into())
+                    Error::Driver("no texture for the encoder".into())
                 })?;
 
                 let mut reg = NV_ENC_REGISTER_RESOURCE {
@@ -243,7 +262,7 @@ impl NvencEncoder {
                     pitch: 0,
                     subResourceIndex: 0,
                     resourceToRegister: tex.as_raw(),
-                    bufferFormat: NV_ENC_BUFFER_FORMAT_NV12,
+                    bufferFormat: if deep { NV_ENC_BUFFER_FORMAT_YUV420_10BIT } else { NV_ENC_BUFFER_FORMAT_NV12 },
                     bufferUsage: NV_ENC_BUFFER_USAGE_INPUT_IMAGE,
                     ..Default::default()
                 };
@@ -462,12 +481,26 @@ impl Drop for NvencEncoder {
     }
 }
 
+/// Whether the card and the driver can store 10 bits a colour with this codec.
+fn ten_bits(f: &NV_ENCODE_API_FUNCTION_LIST, profile: &NvencApiProfile, encoder: NvEncPtr, codec: Codec) -> bool {
+    // Older drivers are told in another way.
+    if codec == Codec::H264 || profile.major < 13 {
+        return false;
+    }
+    let mut ask = [0u32; 64];
+    (ask[0], ask[1]) = (nvencapi_struct_version_for(profile.api_version, 1), NV_ENC_CAPS_SUPPORT_10BIT_ENCODE);
+    let mut can = 0;
+    let Some(caps) = f.nvEncGetEncodeCaps else { return false };
+    unsafe { caps(encoder, codec_to_guid(codec), ask.as_mut_ptr() as *mut _, &mut can) == NV_ENC_SUCCESS && can > 0 }
+}
+
 /// The constant quality, on the scale of each codec: smaller is better and bigger.
-fn quality(c: Codec) -> u8 {
+fn quality(c: Codec, deep: bool) -> u8 {
     match c {
         Codec::H264 => 21,
-        Codec::Hevc => 23,
-        Codec::Av1 => 30,
+        // With 10 bits the same number means less.
+        Codec::Hevc => 23 - 6 * deep as u8,
+        Codec::Av1 => 30 - 8 * deep as u8,
     }
 }
 

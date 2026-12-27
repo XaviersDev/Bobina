@@ -199,8 +199,9 @@ pub fn build_hvcc_record(annex_b: &[u8]) -> Vec<u8> {
     out.extend_from_slice(&0xF000u16.to_be_bytes()); // min_spatial_segmentation_idc
     out.push(0xFC); // parallelismType
     out.push(0xFD); // chromaFormat (4:2:0)
-    out.push(0xF8); // bitDepthLumaMinus8 (0)
-    out.push(0xF8); // bitDepthChromaMinus8 (0)
+    let deep = if ptl[0] & 31 == 2 { 2 } else { 0 }; // Main 10
+    out.push(0xF8 | deep); // bitDepthLumaMinus8
+    out.push(0xF8 | deep); // bitDepthChromaMinus8
     out.extend_from_slice(&0u16.to_be_bytes()); // avgFrameRate
     out.push(0x0F); // constantFrameRate=0, numTemporalLayers=1, temporalIdNested=1, lengthSizeMinusOne=3
 
@@ -230,9 +231,9 @@ pub fn build_hvcc_record(annex_b: &[u8]) -> Vec<u8> {
 pub fn build_av1c_record(seq_header_obu: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(4 + seq_header_obu.len());
     out.push(0x81); // marker=1, version=1
-    let (level, tier) = av1_level(seq_header_obu).unwrap_or((8, 0));
+    let (level, tier, deep) = av1_shape(seq_header_obu).unwrap_or((8, 0, false));
     out.push(level & 31); // seq_profile=0 (Main)
-    out.push(tier << 7 | 0x0C); // 8-bit 4:2:0
+    out.push(tier << 7 | (deep as u8) << 6 | 0x0C); // 4:2:0
     out.push(0x00);
     out.extend_from_slice(seq_header_obu);
     out
@@ -250,8 +251,8 @@ fn unescape(nal: &[u8]) -> Vec<u8> {
     out
 }
 
-/// Level and tier from an AV1 sequence header without timing information.
-fn av1_level(obu: &[u8]) -> Option<(u8, u8)> {
+/// Level, tier and whether there are 10 bits a colour, from an AV1 sequence header without timing information.
+fn av1_shape(obu: &[u8]) -> Option<(u8, u8, bool)> {
     let head = *obu.first()?;
     if head >> 3 & 15 != 1 {
         return None;
@@ -274,13 +275,63 @@ fn av1_level(obu: &[u8]) -> Option<(u8, u8)> {
     };
     let (_profile, _still, reduced) = (take(3)?, take(1)?, take(1)?);
     if reduced == 1 {
-        return Some((take(5)? as u8, 0));
+        return Some((take(5)? as u8, 0, false));
     }
     if take(1)? == 1 {
         return None;
     }
-    let (_delay, _points, _idc) = (take(1)?, take(5)?, take(12)?);
+    let (delay, points, _idc) = (take(1)?, take(5)?, take(12)?);
     let level = take(5)? as u8;
     let tier = if level > 7 { take(1)? as u8 } else { 0 };
-    Some((level, tier))
+    let mut deep = || {
+        if points > 0 {
+            return None;
+        }
+        if delay == 1 && take(1)? == 1 {
+            take(4)?;
+        }
+        let (w, h) = (take(4)? as usize + 1, take(4)? as usize + 1);
+        take(w)?;
+        take(h)?;
+        if take(1)? == 1 {
+            take(7)?;
+        }
+        take(7)?; // tools that do not matter here
+        let hints = take(1)? == 1;
+        if hints {
+            take(2)?;
+        }
+        let screen = if take(1)? == 1 { 2 } else { take(1)? };
+        if screen > 0 && take(1)? == 0 {
+            take(1)?;
+        }
+        take(if hints { 6 } else { 3 })?;
+        Some(take(1)? == 1)
+    };
+    let deep = deep().unwrap_or(false);
+    Some((level, tier, deep))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ten_bits_are_told_to_the_player() {
+        // Both from a GeForce, first with 10 bits, then with 8.
+        let av1 = |last: [u8; 4]| {
+            let mut o = vec![0x0a, 0x0b, 0, 0, 0, 0x6e, 0xab, 0xbf, 0xc3];
+            o.extend(last);
+            build_av1c_record(&o)[..4].to_vec()
+        };
+        assert_eq!(av1([0x70, 0x08, 0x67, 0x01]), [0x81, 0x0d, 0xcc, 0x00]);
+        assert_eq!(av1([0x70, 0x08, 0x66, 0x01]), [0x81, 0x0d, 0x8c, 0x00]);
+        let hevc = |profile: u8| {
+            let mut sps = vec![0, 0, 0, 1, 0x42, 1, 1, profile];
+            sps.extend([0x20, 0, 0, 3, 0, 0x90, 0, 0, 3, 0, 0, 3, 0, 0x96, 0xa0]);
+            build_hvcc_record(&sps)[17..19].to_vec()
+        };
+        assert_eq!(hevc(0x22), [0xfa, 0xfa]);
+        assert_eq!(hevc(0x21), [0xf8, 0xf8]);
+    }
 }

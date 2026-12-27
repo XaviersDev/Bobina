@@ -230,6 +230,13 @@ pub const NV_ENC_CODEC_AV1_GUID: GUID = GUID {
 };
 
 // Preset GUIDs (P1..P7)
+pub const NV_ENC_HEVC_PROFILE_MAIN10_GUID: GUID = GUID {
+    Data1: 0xfa4d2b6c,
+    Data2: 0x3a5b,
+    Data3: 0x411a,
+    Data4: [0x80, 0x18, 0x0a, 0x3f, 0x5e, 0x3c, 0x9b, 0xe5],
+};
+
 pub const NV_ENC_PRESET_P1_GUID: GUID = GUID {
     Data1: 0xfc0a8d3e,
     Data2: 0x45f8,
@@ -277,6 +284,8 @@ pub const NV_ENC_PRESET_P7_GUID: GUID = GUID {
 pub const NV_ENC_DEVICE_TYPE_DIRECTX: u32 = 0;
 pub const NV_ENC_INPUT_RESOURCE_TYPE_DIRECTX: u32 = 0;
 pub const NV_ENC_BUFFER_FORMAT_NV12: u32 = 0x0000_0001;
+pub const NV_ENC_BUFFER_FORMAT_YUV420_10BIT: u32 = 0x0001_0000;
+pub const NV_ENC_CAPS_SUPPORT_10BIT_ENCODE: u32 = 39;
 pub const NV_ENC_BUFFER_USAGE_INPUT_IMAGE: u32 = 0;
 pub const NV_ENC_PIC_STRUCT_FRAME: u32 = 0x01;
 pub const NV_ENC_PIC_FLAG_FORCEIDR: u32 = 0x0000_0002;

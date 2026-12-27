@@ -12,14 +12,14 @@ use windows::Win32::Foundation::RECT;
 use windows::Win32::Graphics::Direct3D::Fxc::D3DCompile;
 use windows::Win32::Graphics::Direct3D::*;
 use windows::Win32::Graphics::Direct3D11::*;
-use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT, DXGI_FORMAT_R8G8_UNORM, DXGI_FORMAT_R8_UNORM};
+use windows::Win32::Graphics::Dxgi::Common::*;
 
 /// `base`, `along` and `down` lead from a point of the video to one of the image. `tap` is how far around it
 /// to look, if several points of the image become one, and `near` two points of the image.
 const SHADER: &str = "
 Texture2D<float4> image : register(t0);
 SamplerState smooth : register(s0);
-cbuffer Way : register(b0) { float2 base, along, down, tap; float spread; float2 near; float unused; };
+cbuffer Way : register(b0) { float2 base, along, down, tap; float spread; float2 near; float ten; };
 
 float4 vs(uint id : SV_VertexID) : SV_Position {
     float2 p = float2((id << 1) & 2, id & 2);
@@ -42,18 +42,23 @@ float spreads(float2 p) {
 }
 
 float noise(float2 p) {
-    return (frac(52.9829189 * frac(dot(floor(p), float2(0.06711056, 0.00583715)))) - 0.5) / 255;
+    return frac(52.9829189 * frac(dot(floor(p), float2(0.06711056, 0.00583715)))) - 0.5;
+}
+
+// From steps of 8 bits to what the plane takes. One of 10 bits keeps them at the top of 16.
+float2 put(float2 v, float2 n) {
+    return ten ? floor(v * 4 + n + 0.5) * 64 / 65535 : (v + n) / 255;
 }
 
 // BT.709 from 16 to 235.
 float light(float4 p : SV_Position) : SV_Target {
-    return dot(at(p.xy), float3(0.182586, 0.614231, 0.062007)) + 16 / 255.0 + spreads(p.xy) * noise(p.xy);
+    return put(dot(at(p.xy), float3(46.5594, 156.6289, 15.8118)) + 16, spreads(p.xy) * noise(p.xy)).x;
 }
 
 float2 colour(float4 p : SV_Position) : SV_Target {
     float3 c = at(p.xy);
-    return float2(dot(c, float3(-0.100644, -0.338572, 0.439216)), dot(c, float3(0.439216, -0.398942, -0.040274)))
-        + 128 / 255.0 + spreads(p.xy) * float2(noise(p.xy + 47), noise(p.xy + 113));
+    return put(float2(dot(c, float3(-25.6642, -86.3359, 112.0)), dot(c, float3(112.0, -101.7303, -10.2699))) + 128,
+        spreads(p.xy) * float2(noise(p.xy + 47), noise(p.xy + 113)));
 }";
 
 type Code = std::result::Result<[Vec<u8>; 3], String>;
@@ -73,6 +78,12 @@ fn code() -> &'static Code {
 
 /// The two planes of an encoder's picture.
 type Planes = [ID3D11RenderTargetView; 2];
+
+fn deep(t: &ID3D11Texture2D) -> bool {
+    let mut d = D3D11_TEXTURE2D_DESC::default();
+    unsafe { t.GetDesc(&mut d) };
+    d.Format == DXGI_FORMAT_P010
+}
 
 pub struct Fine {
     device: ID3D11Device,
@@ -160,6 +171,7 @@ impl Fine {
     pub fn blit(&mut self, src: &ID3D11Texture2D, dst: &ID3D11Texture2D, from: RECT, to: RECT, only: RECT, bars: bool) -> Result<()> {
         let (view, all) = self.image(src)?;
         let planes = self.picture(dst)?;
+        let ten = deep(dst) as u8 as f32;
         // Beyond the image a shader would go on with its last points.
         let only = RECT { left: only.left.max(to.left), top: only.top.max(to.top), right: only.right.min(to.right), bottom: only.bottom.min(to.bottom) };
         let area = |r: RECT, half: f32| [r.left as f32 / half, r.top as f32 / half, (r.right - r.left) as f32 / half, (r.bottom - r.top) as f32 / half];
@@ -172,7 +184,8 @@ impl Fine {
             c.PSSetConstantBuffers(0, Some(&[Some(self.way.clone())]));
             for (n, (plane, ps)) in planes.iter().zip(&self.ps).enumerate() {
                 let half = 1.0 + n as f32;
-                let v = way(area(from, 1.0), all, area(to, half), self.turn, self.spread);
+                let mut v = way(area(from, 1.0), all, area(to, half), self.turn, self.spread);
+                v[11] = ten;
                 c.UpdateSubresource(&self.way, 0, None, v.as_ptr() as _, 0, 0);
                 if bars {
                     let black = if n == 0 { 16.0 / 255.0 } else { 128.0 / 255.0 };
@@ -220,7 +233,8 @@ impl Fine {
             unsafe { self.device.CreateRenderTargetView(t, Some(&d), Some(&mut v))? };
             v.ok_or_else(|| Error::Driver("no view of the picture".into()))
         };
-        let v = [plane(DXGI_FORMAT_R8_UNORM)?, plane(DXGI_FORMAT_R8G8_UNORM)?];
+        let (light, colour) = if deep(t) { (DXGI_FORMAT_R16_UNORM, DXGI_FORMAT_R16G16_UNORM) } else { (DXGI_FORMAT_R8_UNORM, DXGI_FORMAT_R8G8_UNORM) };
+        let v = [plane(light)?, plane(colour)?];
         self.pictures.push((key, v.clone()));
         Ok(v)
     }

@@ -41,7 +41,7 @@ Rust and Visual Studio Build Tools, then `build.bat`.
 
 The website is built by `python site/build.py`; another address can be given as the first argument.
 
-GitHub builds the releases: `git tag v0.4.4`, `git push --tags`, or a new release on the website with that tag. The program takes its updates from there and checks the SHA-256.
+GitHub builds the releases: `git tag v0.4.5`, `git push --tags`, or a new release on the website with that tag. The program takes its updates from there and checks the SHA-256.
 
 ## Origin
 
