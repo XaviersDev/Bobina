@@ -18,17 +18,23 @@ jobs:
         run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
       - run: cargo test --release --locked
       - run: cargo build --release --locked
-      - name: The installer is the program under another name
+      - name: The installer is the program under another name, the portable one has a folder for its data
         shell: bash
-        run: cp target/release/bobina.exe target/release/bobina-setup.exe
+        run: |
+          mkdir -p out/portable/data
+          cp target/release/bobina.exe out/bobina-setup.exe
+          cp target/release/bobina.exe LICENSE out/portable/
+          echo "{}" > out/portable/data/settings.json
+          cd out/portable
+          7z a -tzip -mx=9 "../bobina-portable-${GITHUB_REF_NAME#v}-x86_64-pc-windows-msvc-release-${GITHUB_SHA::7}.zip" bobina.exe LICENSE data
       - name: Release
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           # The release is there already if the tag was made together with it on the website.
-          gh release upload "$GITHUB_REF_NAME" target/release/bobina-setup.exe target/release/bobina.exe --clobber ||
-          gh release create "$GITHUB_REF_NAME" target/release/bobina-setup.exe target/release/bobina.exe --title "Bobina ${GITHUB_REF_NAME#v}" --generate-notes
+          gh release upload "$GITHUB_REF_NAME" out/*.exe out/*.zip --clobber ||
+          gh release create "$GITHUB_REF_NAME" out/*.exe out/*.zip --title "Bobina ${GITHUB_REF_NAME#v}" --generate-notes
 
   # The site names the version and points at the installer.
   site:

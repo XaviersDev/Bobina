@@ -7,7 +7,8 @@ use windows::Win32::Networking::WinHttp::*;
 use windows::Win32::Security::Cryptography::*;
 
 pub const REPO: &str = "XaviersDev/Bobina";
-const FILE: &str = "bobina.exe";
+/// The installer is the program under another name. Versions before 0.5.1 look for `bobina.exe`.
+const FILE: &str = "bobina-setup.exe";
 /// Many times the size of the program: more than that is not it.
 const MOST: usize = 64 << 20;
 
@@ -177,7 +178,7 @@ mod tests {
     #[test]
     fn only_newer_releases_count() {
         let j = |tag: &str, extra: &str| {
-            format!(r#"{{"tag_name":"{tag}"{extra},"assets":[{{"name":"Bobina.exe","browser_download_url":"https://github.com/a/b/x","digest":"sha256:AB"}}]}}"#)
+            format!(r#"{{"tag_name":"{tag}"{extra},"assets":[{{"name":"Bobina-Setup.exe","browser_download_url":"https://github.com/a/b/x","digest":"sha256:AB"}}]}}"#)
         };
         let p = |s: String| parse(s.as_bytes(), "0.9.0");
         assert_eq!(p(j("v0.10.0", "")).unwrap().unwrap().version, "0.10.0");

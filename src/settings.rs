@@ -185,8 +185,15 @@ fn env(name: &str) -> PathBuf {
     std::env::var_os(name).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."))
 }
 
+/// Where the program keeps its own things: beside itself if a folder `data` is there, as in the portable version.
 pub fn data_dir() -> PathBuf {
-    env("LOCALAPPDATA").join("Bobina")
+    static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    let find = || std::env::current_exe().ok().and_then(|e| beside(&e)).unwrap_or_else(|| env("LOCALAPPDATA").join("Bobina"));
+    DIR.get_or_init(find).clone()
+}
+
+fn beside(exe: &Path) -> Option<PathBuf> {
+    Some(exe.parent()?.join("data")).filter(|d| d.is_dir())
 }
 
 #[cfg(windows)]
@@ -282,6 +289,16 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_portable_version_keeps_its_things_beside_itself() {
+        let d = std::env::temp_dir().join(format!("bobina-beside-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        assert_eq!(beside(&d.join("bobina.exe")), None);
+        std::fs::create_dir(d.join("data")).unwrap();
+        assert_eq!(beside(&d.join("bobina.exe")), Some(d.join("data")));
+        std::fs::remove_dir_all(d).unwrap();
+    }
 
     #[test]
     fn output_keeps_shape_and_never_enlarges() {
