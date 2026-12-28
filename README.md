@@ -12,6 +12,7 @@
 
 <p align="center">
   <a href="https://github.com/XaviersDev/Bobina/releases/latest"><img src="https://img.shields.io/github/v/release/XaviersDev/Bobina?label=version&labelColor=555&color=ff1622" alt="version" height="26"></a>
+  <a href="https://github.com/XaviersDev/Bobina/releases"><img src="https://img.shields.io/github/downloads/XaviersDev/Bobina/total?label=downloads&labelColor=555&color=ff1622" alt="downloads" height="26"></a>
   <a href="https://github.com/XaviersDev/Bobina/stargazers"><img src="https://img.shields.io/github/stars/XaviersDev/Bobina?style=flat&label=stars&labelColor=555&color=ff1622" alt="stars" height="26"></a>
   <a href="https://github.com/XaviersDev/Bobina/releases/latest"><img src="https://img.shields.io/badge/Windows-10%20%7C%2011-ff1622?labelColor=555" alt="Windows 10, 11" height="26"></a>
   <a href="https://www.rust-lang.org"><img src="https://img.shields.io/badge/written%20in-Rust-ff1622?labelColor=555" alt="Rust" height="26"></a>
